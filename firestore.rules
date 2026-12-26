@@ -1,0 +1,474 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'jaafar.nasir71@gmail.com';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function myRole() {
+      return isBootstrappedAdmin() ? 'Administrator' : (hasProfile() ? get(userDocPath(request.auth.uid)).data.role : 'None');
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && myRole() == 'Administrator');
+    }
+
+    function isManagerOrAdmin() {
+      return isAdmin() || (isVerified() && myRole() == 'Project Manager');
+    }
+
+    function isReviewer() {
+      return isManagerOrAdmin() || (isVerified() && myRole() == 'Consultant');
+    }
+
+    function isFinanceOrAdmin() {
+      return isAdmin() || (isVerified() && (myRole() == 'Finance' || myRole() == 'Project Manager'));
+    }
+
+    function isOrgMember() {
+      return isBootstrappedAdmin() || (isVerified() && hasProfile() && get(userDocPath(request.auth.uid)).data.accountStatus == 'Active');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNum(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isValidRole(r) {
+      return r in ['Administrator', 'Executive', 'Project Manager', 'Site Engineer', 'Consultant', 'Finance'];
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'accountStatus'])
+        && isNonEmptyStr(data.uid, 128)
+        && isNonEmptyStr(data.name, 160)
+        && isNonEmptyStr(data.email, 200)
+        && isValidRole(data.role)
+        && data.accountStatus in ['Active', 'Suspended', 'Pending']
+        && isOptStr(data, 'organisation', 160)
+        && (!('assignedProjectIds' in data) || (data.assignedProjectIds is list && data.assignedProjectIds.size() <= 100));
+    }
+
+    function isValidTeamDir(data) {
+      return data.keys().hasAll(['uid', 'name', 'role', 'accountStatus'])
+        && data.keys().hasOnly(['uid', 'name', 'role', 'organisation', 'accountStatus', 'assignedProjectIds', 'updatedAt'])
+        && isNonEmptyStr(data.uid, 128)
+        && isNonEmptyStr(data.name, 160)
+        && isValidRole(data.role)
+        && data.accountStatus in ['Active', 'Suspended', 'Pending']
+        && isOptStr(data, 'organisation', 160)
+        && (!('assignedProjectIds' in data) || (data.assignedProjectIds is list && data.assignedProjectIds.size() <= 100));
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['name', 'code', 'clientMda', 'contractValue', 'state', 'lga', 'status', 'ownerId'])
+        && isNonEmptyStr(data.name, 200)
+        && isNonEmptyStr(data.code, 64)
+        && data.code.matches('^[A-Za-z0-9\\-_\\/]+$')
+        && isNonEmptyStr(data.clientMda, 160)
+        && data.contractValue is number && data.contractValue >= 0
+        && isNonEmptyStr(data.state, 80)
+        && isNonEmptyStr(data.lga, 120)
+        && data.status in ['Planning', 'Active', 'At Risk', 'Delayed', 'Completed', 'Suspended']
+        && isNonEmptyStr(data.ownerId, 128)
+        && isOptStr(data, 'projectType', 80)
+        && isOptStr(data, 'location', 240)
+        && isOptStr(data, 'startDate', 32)
+        && isOptStr(data, 'plannedCompletionDate', 32)
+        && isOptStr(data, 'projectManagerId', 128)
+        && isOptStr(data, 'projectManagerName', 160)
+        && isOptNum(data, 'latitude')
+        && isOptNum(data, 'longitude');
+    }
+
+    function isValidSite(data) {
+      return data.keys().hasAll(['projectId', 'name', 'state', 'lga', 'siteStatus', 'ownerId'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.name, 180)
+        && isNonEmptyStr(data.state, 80)
+        && isNonEmptyStr(data.lga, 120)
+        && data.siteStatus in ['Active', 'Mobilising', 'Suspended', 'Completed']
+        && isNonEmptyStr(data.ownerId, 128)
+        && isOptStr(data, 'address', 260)
+        && isOptStr(data, 'lastReportDate', 40)
+        && isOptNum(data, 'latitude')
+        && isOptNum(data, 'longitude');
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll(['projectId', 'name', 'weight', 'plannedProgress', 'actualProgress', 'verificationStatus', 'ownerId'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.name, 200)
+        && data.weight is number && data.weight >= 0 && data.weight <= 100
+        && data.plannedProgress is number && data.plannedProgress >= 0 && data.plannedProgress <= 100
+        && data.actualProgress is number && data.actualProgress >= 0 && data.actualProgress <= 100
+        && data.verificationStatus in ['Unverified', 'Pending Verification', 'Verified', 'Rejected']
+        && isNonEmptyStr(data.ownerId, 128)
+        && isOptStr(data, 'siteId', 128)
+        && isOptStr(data, 'milestoneName', 160)
+        && isOptStr(data, 'description', 600)
+        && isOptStr(data, 'plannedStart', 32)
+        && isOptStr(data, 'plannedFinish', 32)
+        && isOptStr(data, 'actualCompletionDate', 32);
+    }
+
+    function isValidFieldReport(data) {
+      return data.keys().hasAll(['projectId', 'siteId', 'reporterUid', 'reportDate', 'submissionStatus'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.siteId, 128)
+        && isNonEmptyStr(data.reporterUid, 128)
+        && isNonEmptyStr(data.reportDate, 32)
+        && data.submissionStatus in ['Draft', 'Pending sync', 'Syncing', 'Submitted', 'Under review', 'Verified', 'Rejected', 'Requires clarification']
+        && isOptStr(data, 'projectName', 200)
+        && isOptStr(data, 'siteName', 180)
+        && isOptStr(data, 'reporterName', 160)
+        && isOptStr(data, 'weather', 80)
+        && isOptStr(data, 'activitiesCompleted', 2000)
+        && isOptStr(data, 'equipmentUsed', 800)
+        && isOptStr(data, 'materialsUsed', 800)
+        && isOptStr(data, 'siteConditions', 600)
+        && isOptStr(data, 'delays', 800)
+        && isOptStr(data, 'issuesText', 1200)
+        && isOptStr(data, 'safetyObservations', 800)
+        && isOptStr(data, 'comments', 1000)
+        && isOptStr(data, 'reviewComments', 1000)
+        && isOptStr(data, 'gpsStatus', 60)
+        && isOptStr(data, 'clientRequestId', 128)
+        && isOptNum(data, 'labourCount')
+        && isOptNum(data, 'gpsLat')
+        && isOptNum(data, 'gpsLng');
+    }
+
+    function isValidEvidence(data) {
+      return data.keys().hasAll(['projectId', 'siteId', 'uploaderUid', 'captureDate', 'verificationStatus'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.siteId, 128)
+        && isNonEmptyStr(data.uploaderUid, 128)
+        && isNonEmptyStr(data.captureDate, 32)
+        && data.verificationStatus in ['Pending', 'Verified', 'Rejected', 'Requires clarification']
+        && isOptStr(data, 'reportId', 128)
+        && isOptStr(data, 'activityId', 128)
+        && isOptStr(data, 'activityName', 200)
+        && isOptStr(data, 'title', 200)
+        && isOptStr(data, 'imageUrl', 350000)
+        && isOptStr(data, 'captureTime', 32)
+        && isOptStr(data, 'uploaderName', 160)
+        && isOptStr(data, 'reviewComments', 1000);
+    }
+
+    function isValidRisk(data) {
+      return data.keys().hasAll(['projectId', 'category', 'description', 'probability', 'impact', 'score', 'status'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.category, 80)
+        && isNonEmptyStr(data.description, 1000)
+        && data.probability is number && data.probability >= 1 && data.probability <= 5
+        && data.impact is number && data.impact >= 1 && data.impact <= 5
+        && data.score is number && data.score >= 1 && data.score <= 25
+        && data.status in ['Open', 'In progress', 'Awaiting review', 'Resolved', 'Closed', 'Overdue']
+        && isOptStr(data, 'siteId', 128)
+        && isOptStr(data, 'ownerName', 160)
+        && isOptStr(data, 'mitigation', 1000)
+        && isOptStr(data, 'dueDate', 32);
+    }
+
+    function isValidIssue(data) {
+      return data.keys().hasAll(['projectId', 'description', 'priority', 'status'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.description, 1000)
+        && data.priority in ['Critical', 'High', 'Medium', 'Low']
+        && data.status in ['Open', 'In progress', 'Awaiting review', 'Resolved', 'Closed', 'Overdue']
+        && isOptStr(data, 'siteId', 128)
+        && isOptStr(data, 'ownerName', 160)
+        && isOptStr(data, 'dueDate', 32)
+        && isOptStr(data, 'correctiveAction', 1000)
+        && isOptStr(data, 'closureEvidence', 600);
+    }
+
+    function isValidInspection(data) {
+      return data.keys().hasAll(['projectId', 'inspectorName', 'inspectionDate', 'findings', 'status'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.inspectorName, 160)
+        && isNonEmptyStr(data.inspectionDate, 32)
+        && isNonEmptyStr(data.findings, 1500)
+        && data.status in ['Open', 'In progress', 'Awaiting review', 'Passed', 'Closed', 'Overdue']
+        && isOptStr(data, 'siteId', 128)
+        && isOptStr(data, 'actionsRequired', 1000)
+        && isOptStr(data, 'responsiblePerson', 160)
+        && isOptStr(data, 'dueDate', 32);
+    }
+
+    function isValidInstruction(data) {
+      return data.keys().hasAll(['projectId', 'instructionNumber', 'instructionDate', 'description', 'status'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.instructionNumber, 64)
+        && isNonEmptyStr(data.instructionDate, 32)
+        && isNonEmptyStr(data.description, 1500)
+        && data.status in ['Open', 'In progress', 'Awaiting review', 'Complied', 'Closed', 'Overdue']
+        && isOptStr(data, 'responsiblePerson', 160)
+        && isOptStr(data, 'dueDate', 32)
+        && isOptStr(data, 'actionTaken', 1000);
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['projectId', 'certificateNumber', 'amount', 'approvalStatus', 'paymentStatus'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.certificateNumber, 64)
+        && data.amount is number && data.amount >= 0
+        && data.approvalStatus in ['Draft', 'Submitted', 'Under Review', 'Approved', 'Rejected']
+        && data.paymentStatus in ['Unpaid', 'Partially Paid', 'Paid', 'Hold']
+        && isOptStr(data, 'submissionDate', 32)
+        && isOptStr(data, 'notes', 800);
+    }
+
+    function isValidVariation(data) {
+      return data.keys().hasAll(['projectId', 'description', 'amount', 'approvalStatus', 'variationDate'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.description, 1200)
+        && data.amount is number
+        && data.approvalStatus in ['Proposed', 'Under Review', 'Approved', 'Rejected']
+        && isNonEmptyStr(data.variationDate, 32)
+        && isOptStr(data, 'referenceNumber', 64);
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll(['projectId', 'title', 'category', 'uploadDate'])
+        && isNonEmptyStr(data.projectId, 128)
+        && isNonEmptyStr(data.title, 200)
+        && isNonEmptyStr(data.category, 80)
+        && isNonEmptyStr(data.uploadDate, 32)
+        && isOptStr(data, 'reference', 80)
+        && isOptStr(data, 'fileName', 180)
+        && isOptStr(data, 'uploadedByName', 160)
+        && isOptStr(data, 'notes', 600);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['userId', 'action', 'recordType', 'recordId', 'timestamp'])
+        && isNonEmptyStr(data.userId, 128)
+        && data.userId == request.auth.uid
+        && isNonEmptyStr(data.action, 100)
+        && isNonEmptyStr(data.recordType, 80)
+        && isNonEmptyStr(data.recordId, 128)
+        && isOptStr(data, 'userName', 160)
+        && isOptStr(data, 'previousValue', 1000)
+        && isOptStr(data, 'newValue', 1000);
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['healthyMin', 'attentionMin'])
+        && data.healthyMin is number && data.healthyMin >= 50 && data.healthyMin <= 100
+        && data.attentionMin is number && data.attentionMin >= 10 && data.attentionMin < data.healthyMin;
+    }
+
+    // Users (contains PII email -> isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isValidUser(incoming()) && incoming().uid == userId && (
+        (isBootstrappedAdmin() && request.auth.uid == userId && incoming().role == 'Administrator') ||
+        (request.auth.uid == userId && incoming().role == 'Site Engineer' && incoming().accountStatus == 'Active') ||
+        isAdmin()
+      );
+      allow update: if isValidId(userId) && isVerified() && isValidUser(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().accountStatus == existing().accountStatus
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'organisation', 'updatedAt']))
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Team Directory (non-PII)
+    match /teamDirectory/{userId} {
+      allow get: if isValidId(userId) && isVerified();
+      allow list: if isVerified() && resource.data.accountStatus in ['Active', 'Suspended', 'Pending'];
+      allow create: if isValidId(userId) && isVerified() && isValidTeamDir(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId && incoming().uid == userId && (isBootstrappedAdmin() || incoming().role == 'Site Engineer'))
+      );
+      allow update: if isValidId(userId) && isVerified() && isValidTeamDir(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'organisation', 'updatedAt']))
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Settings
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isVerified();
+      allow list: if isVerified() && resource.data.healthyMin is number;
+      allow create, update: if isValidId(settingId) && isAdmin() && isValidSettings(incoming());
+      allow delete: if false;
+    }
+
+    // Projects
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(projectId) && isManagerOrAdmin() && isValidProject(incoming());
+      allow update: if isValidId(projectId) && isManagerOrAdmin() && isValidProject(incoming()) && incoming().ownerId == existing().ownerId;
+      allow delete: if isValidId(projectId) && isAdmin();
+    }
+
+    // Sites
+    match /sites/{siteId} {
+      allow get: if isValidId(siteId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(siteId) && isManagerOrAdmin() && isValidSite(incoming());
+      allow update: if isValidId(siteId) && isValidSite(incoming()) && incoming().projectId == existing().projectId && (
+        isManagerOrAdmin() ||
+        (isOrgMember() && incoming().diff(existing()).affectedKeys().hasOnly(['lastReportDate', 'updatedAt']))
+      );
+      allow delete: if isValidId(siteId) && isManagerOrAdmin();
+    }
+
+    // Weighted Activities
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(activityId) && isManagerOrAdmin() && isValidActivity(incoming());
+      allow update: if isValidId(activityId) && isValidActivity(incoming()) && incoming().projectId == existing().projectId && (
+        isManagerOrAdmin() ||
+        (isReviewer() && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'actualProgress', 'updatedAt'])) ||
+        (isOrgMember() && incoming().diff(existing()).affectedKeys().hasOnly(['actualProgress', 'verificationStatus', 'updatedAt']) && incoming().verificationStatus == 'Pending Verification')
+      );
+      allow delete: if isValidId(activityId) && isManagerOrAdmin();
+    }
+
+    // Field Reports
+    match /fieldReports/{reportId} {
+      allow get: if isValidId(reportId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(reportId) && isOrgMember() && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(reportId) && isOrgMember() && isValidFieldReport(incoming()) && incoming().projectId == existing().projectId && incoming().reporterUid == existing().reporterUid && (
+        isAdmin() ||
+        isReviewer() ||
+        (existing().reporterUid == request.auth.uid && existing().submissionStatus in ['Draft', 'Pending sync', 'Requires clarification', 'Sync failed'])
+      );
+      allow delete: if isValidId(reportId) && (isAdmin() || (isOrgMember() && existing().reporterUid == request.auth.uid && existing().submissionStatus == 'Draft'));
+    }
+
+    // Evidence
+    match /evidence/{evidenceId} {
+      allow get: if isValidId(evidenceId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(evidenceId) && isOrgMember() && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(evidenceId) && isReviewer() && isValidEvidence(incoming()) && incoming().projectId == existing().projectId && incoming().uploaderUid == existing().uploaderUid;
+      allow delete: if isValidId(evidenceId) && isAdmin();
+    }
+
+    // Risks
+    match /risks/{riskId} {
+      allow get: if isValidId(riskId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(riskId) && isOrgMember() && isValidRisk(incoming());
+      allow update: if isValidId(riskId) && isOrgMember() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(riskId) && isManagerOrAdmin();
+    }
+
+    // Issues
+    match /issues/{issueId} {
+      allow get: if isValidId(issueId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(issueId) && isOrgMember() && isValidIssue(incoming());
+      allow update: if isValidId(issueId) && isOrgMember() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(issueId) && isManagerOrAdmin();
+    }
+
+    // Inspections
+    match /inspections/{inspectionId} {
+      allow get: if isValidId(inspectionId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(inspectionId) && isOrgMember() && isValidInspection(incoming());
+      allow update: if isValidId(inspectionId) && isReviewer() && isValidInspection(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(inspectionId) && isAdmin();
+    }
+
+    // Consultant Instructions
+    match /instructions/{instructionId} {
+      allow get: if isValidId(instructionId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(instructionId) && isReviewer() && isValidInstruction(incoming());
+      allow update: if isValidId(instructionId) && isOrgMember() && isValidInstruction(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(instructionId) && isAdmin();
+    }
+
+    // Payment Certificates
+    match /paymentCertificates/{certificateId} {
+      allow get: if isValidId(certificateId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(certificateId) && isFinanceOrAdmin() && isValidPayment(incoming());
+      allow update: if isValidId(certificateId) && isFinanceOrAdmin() && isValidPayment(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(certificateId) && isAdmin();
+    }
+
+    // Variations
+    match /variations/{variationId} {
+      allow get: if isValidId(variationId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(variationId) && isFinanceOrAdmin() && isValidVariation(incoming());
+      allow update: if isValidId(variationId) && isFinanceOrAdmin() && isValidVariation(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(variationId) && isAdmin();
+    }
+
+    // Project Documents
+    match /documents/{docId} {
+      allow get: if isValidId(docId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(docId) && isOrgMember() && isValidDocument(incoming());
+      allow update: if isValidId(docId) && isManagerOrAdmin() && isValidDocument(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(docId) && isManagerOrAdmin();
+    }
+
+    // Audit Logs (append-only)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isOrgMember();
+      allow list: if isOrgMember();
+      allow create: if isValidId(logId) && isVerified() && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

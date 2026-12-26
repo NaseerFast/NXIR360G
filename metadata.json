@@ -1,0 +1,6 @@
+{
+  "name": "NXIR360 Connect",
+  "description": "Construction project intelligence, monitoring, and mobile field-reporting platform for multi-state government infrastructure projects.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

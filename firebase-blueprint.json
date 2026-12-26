@@ -1,0 +1,319 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated user account and RBAC profile",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": {
+          "type": "string",
+          "enum": ["Administrator", "Executive", "Project Manager", "Site Engineer", "Consultant", "Finance"]
+        },
+        "organisation": { "type": "string", "maxLength": 160 },
+        "accountStatus": { "type": "string", "enum": ["Active", "Suspended", "Pending"] },
+        "assignedProjectIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "accountStatus"]
+    },
+    "TeamDirectoryEntry": {
+      "title": "TeamDirectoryEntry",
+      "description": "Non-PII directory entry for team assignments",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "maxLength": 64 },
+        "organisation": { "type": "string", "maxLength": 160 },
+        "accountStatus": { "type": "string", "maxLength": 32 },
+        "assignedProjectIds": { "type": "array" }
+      },
+      "required": ["uid", "name", "role", "accountStatus"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Configurable health-score thresholds and system weights",
+      "type": "object",
+      "properties": {
+        "healthyMin": { "type": "number" },
+        "attentionMin": { "type": "number" },
+        "weights": { "type": "object" },
+        "demoSeeded": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["healthyMin", "attentionMin"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Government construction or infrastructure project",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 200 },
+        "code": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9\\-_\\/]+$" },
+        "clientMda": { "type": "string", "maxLength": 160 },
+        "projectType": { "type": "string", "maxLength": 80 },
+        "contractValue": { "type": "number" },
+        "state": { "type": "string", "maxLength": 80 },
+        "lga": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 240 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "plannedCompletionDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Planning", "Active", "At Risk", "Delayed", "Completed", "Suspended"] },
+        "projectManagerId": { "type": "string", "maxLength": 128 },
+        "projectManagerName": { "type": "string", "maxLength": 160 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "clientMda", "contractValue", "state", "lga", "status", "ownerId"]
+    },
+    "Site": {
+      "title": "Site",
+      "description": "Physical construction site belonging to a project",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 180 },
+        "address": { "type": "string", "maxLength": 260 },
+        "state": { "type": "string", "maxLength": 80 },
+        "lga": { "type": "string", "maxLength": 120 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "siteStatus": { "type": "string", "enum": ["Active", "Mobilising", "Suspended", "Completed"] },
+        "lastReportDate": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "isDemo": { "type": "boolean" }
+      },
+      "required": ["projectId", "name", "state", "lga", "siteStatus", "ownerId"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "Weighted project activity driving computed progress",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "milestoneName": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 600 },
+        "weight": { "type": "number" },
+        "plannedStart": { "type": "string", "maxLength": 32 },
+        "plannedFinish": { "type": "string", "maxLength": 32 },
+        "actualCompletionDate": { "type": "string", "maxLength": 32 },
+        "plannedProgress": { "type": "number" },
+        "actualProgress": { "type": "number" },
+        "verificationStatus": { "type": "string", "enum": ["Unverified", "Pending Verification", "Verified", "Rejected"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "isDemo": { "type": "boolean" }
+      },
+      "required": ["projectId", "name", "weight", "plannedProgress", "actualProgress", "verificationStatus", "ownerId"]
+    },
+    "FieldReport": {
+      "title": "FieldReport",
+      "description": "Daily site engineer field report with GPS and sync status",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "projectName": { "type": "string", "maxLength": 200 },
+        "siteName": { "type": "string", "maxLength": 180 },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "reporterName": { "type": "string", "maxLength": 160 },
+        "reportDate": { "type": "string", "maxLength": 32 },
+        "weather": { "type": "string", "maxLength": 80 },
+        "activitiesCompleted": { "type": "string", "maxLength": 2000 },
+        "labourCount": { "type": "number" },
+        "equipmentUsed": { "type": "string", "maxLength": 800 },
+        "materialsUsed": { "type": "string", "maxLength": 800 },
+        "siteConditions": { "type": "string", "maxLength": 600 },
+        "delays": { "type": "string", "maxLength": 800 },
+        "issuesText": { "type": "string", "maxLength": 1200 },
+        "safetyObservations": { "type": "string", "maxLength": 800 },
+        "comments": { "type": "string", "maxLength": 1000 },
+        "gpsLat": { "type": "number" },
+        "gpsLng": { "type": "number" },
+        "gpsStatus": { "type": "string", "maxLength": 60 },
+        "syncStatus": { "type": "string", "enum": ["Pending sync", "Syncing", "Synced", "Sync failed"] },
+        "submissionStatus": { "type": "string", "enum": ["Draft", "Pending sync", "Syncing", "Submitted", "Under review", "Verified", "Rejected", "Requires clarification"] },
+        "reviewComments": { "type": "string", "maxLength": 1000 },
+        "clientRequestId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["projectId", "siteId", "reporterUid", "reportDate", "submissionStatus"]
+    },
+    "Evidence": {
+      "title": "Evidence",
+      "description": "GPS-linked photographic field evidence",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "reportId": { "type": "string", "maxLength": 128 },
+        "activityId": { "type": "string", "maxLength": 128 },
+        "activityName": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 200 },
+        "imageUrl": { "type": "string", "maxLength": 350000 },
+        "captureDate": { "type": "string", "maxLength": 32 },
+        "captureTime": { "type": "string", "maxLength": 32 },
+        "uploaderUid": { "type": "string", "maxLength": 128 },
+        "uploaderName": { "type": "string", "maxLength": 160 },
+        "verificationStatus": { "type": "string", "enum": ["Pending", "Verified", "Rejected", "Requires clarification"] },
+        "reviewComments": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["projectId", "siteId", "uploaderUid", "captureDate", "verificationStatus"]
+    },
+    "Risk": {
+      "title": "Risk",
+      "description": "Project risk register entry",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "probability": { "type": "number" },
+        "impact": { "type": "number" },
+        "score": { "type": "number" },
+        "ownerName": { "type": "string", "maxLength": 160 },
+        "mitigation": { "type": "string", "maxLength": 1000 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Open", "In progress", "Awaiting review", "Resolved", "Closed", "Overdue"] }
+      },
+      "required": ["projectId", "category", "description", "probability", "impact", "score", "status"]
+    },
+    "Issue": {
+      "title": "Issue",
+      "description": "Operational site issue and corrective action",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "priority": { "type": "string", "enum": ["Critical", "High", "Medium", "Low"] },
+        "ownerName": { "type": "string", "maxLength": 160 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "correctiveAction": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Open", "In progress", "Awaiting review", "Resolved", "Closed", "Overdue"] },
+        "closureEvidence": { "type": "string", "maxLength": 600 }
+      },
+      "required": ["projectId", "description", "priority", "status"]
+    },
+    "Inspection": {
+      "title": "Inspection",
+      "description": "Site quality or safety inspection record",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "inspectorName": { "type": "string", "maxLength": 160 },
+        "inspectionDate": { "type": "string", "maxLength": 32 },
+        "findings": { "type": "string", "maxLength": 1500 },
+        "actionsRequired": { "type": "string", "maxLength": 1000 },
+        "responsiblePerson": { "type": "string", "maxLength": 160 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Open", "In progress", "Awaiting review", "Passed", "Closed", "Overdue"] }
+      },
+      "required": ["projectId", "inspectorName", "inspectionDate", "findings", "status"]
+    },
+    "Instruction": {
+      "title": "Instruction",
+      "description": "Consultant or supervisor formal instruction",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "instructionNumber": { "type": "string", "maxLength": 64 },
+        "instructionDate": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "responsiblePerson": { "type": "string", "maxLength": 160 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Open", "In progress", "Awaiting review", "Complied", "Closed", "Overdue"] },
+        "actionTaken": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["projectId", "instructionNumber", "instructionDate", "description", "status"]
+    },
+    "PaymentCertificate": {
+      "title": "PaymentCertificate",
+      "description": "Interim payment certificate record",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "certificateNumber": { "type": "string", "maxLength": 64 },
+        "amount": { "type": "number" },
+        "submissionDate": { "type": "string", "maxLength": 32 },
+        "approvalStatus": { "type": "string", "enum": ["Draft", "Submitted", "Under Review", "Approved", "Rejected"] },
+        "paymentStatus": { "type": "string", "enum": ["Unpaid", "Partially Paid", "Paid", "Hold"] }
+      },
+      "required": ["projectId", "certificateNumber", "amount", "approvalStatus", "paymentStatus"]
+    },
+    "Variation": {
+      "title": "Variation",
+      "description": "Contract variation order",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "referenceNumber": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "amount": { "type": "number" },
+        "approvalStatus": { "type": "string", "enum": ["Proposed", "Under Review", "Approved", "Rejected"] },
+        "variationDate": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["projectId", "description", "amount", "approvalStatus", "variationDate"]
+    },
+    "ProjectDocument": {
+      "title": "ProjectDocument",
+      "description": "Controlled project document metadata",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "reference": { "type": "string", "maxLength": 80 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "uploadedByName": { "type": "string", "maxLength": 160 },
+        "uploadDate": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["projectId", "title", "category", "uploadDate"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable record audit trail",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "maxLength": 100 },
+        "recordType": { "type": "string", "maxLength": 80 },
+        "recordId": { "type": "string", "maxLength": 128 },
+        "previousValue": { "type": "string", "maxLength": 1000 },
+        "newValue": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "action", "recordType", "recordId", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/User" }, "description": "User profiles containing email PII" },
+    "/teamDirectory/{userId}": { "schema": { "$ref": "#/entities/TeamDirectoryEntry" }, "description": "Public internal team directory without PII" },
+    "/settings/{settingId}": { "schema": { "$ref": "#/entities/SystemSettings" }, "description": "Global health score configuration" },
+    "/projects/{projectId}": { "schema": { "$ref": "#/entities/Project" }, "description": "Government infrastructure projects" },
+    "/sites/{siteId}": { "schema": { "$ref": "#/entities/Site" }, "description": "Project construction sites" },
+    "/activities/{activityId}": { "schema": { "$ref": "#/entities/Activity" }, "description": "Weighted schedule activities" },
+    "/fieldReports/{reportId}": { "schema": { "$ref": "#/entities/FieldReport" }, "description": "Daily site field reports" },
+    "/evidence/{evidenceId}": { "schema": { "$ref": "#/entities/Evidence" }, "description": "GPS-linked field photographs" },
+    "/risks/{riskId}": { "schema": { "$ref": "#/entities/Risk" }, "description": "Project risk register" },
+    "/issues/{issueId}": { "schema": { "$ref": "#/entities/Issue" }, "description": "Site issues and corrective actions" },
+    "/inspections/{inspectionId}": { "schema": { "$ref": "#/entities/Inspection" }, "description": "Quality and safety inspections" },
+    "/instructions/{instructionId}": { "schema": { "$ref": "#/entities/Instruction" }, "description": "Consultant formal instructions" },
+    "/paymentCertificates/{certificateId}": { "schema": { "$ref": "#/entities/PaymentCertificate" }, "description": "Payment certificates" },
+    "/variations/{variationId}": { "schema": { "$ref": "#/entities/Variation" }, "description": "Contract variations" },
+    "/documents/{docId}": { "schema": { "$ref": "#/entities/ProjectDocument" }, "description": "Controlled project document index" },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only audit trail" }
+  }
+}
