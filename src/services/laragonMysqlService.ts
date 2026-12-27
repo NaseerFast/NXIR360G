@@ -99,6 +99,7 @@ export interface LaragonAuthUser {
   name: string;
   email: string;
   role: 'Administrator' | 'Executive' | 'Project Manager' | 'Site Engineer' | 'Consultant' | 'Finance';
+  platformRole?: 'None' | 'Master Admin' | 'Platform Operations' | 'Platform Support' | 'Platform Billing' | 'Platform Auditor';
   organisation: string;
   tenantId: string;
   accountStatus: 'Active' | 'Suspended' | 'Pending';

@@ -883,7 +883,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       setAuthProvider('laragon');
       setProfile({ ...user, tenantId: user.tenantId || GOV_TENANT_ID });
-      if (user.role !== 'Administrator') {
+      if (!isPlatformStaffRole(user.platformRole)) {
         setActiveTenantId(user.tenantId || GOV_TENANT_ID);
       }
       setAuthReady(true);
