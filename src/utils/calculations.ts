@@ -28,6 +28,9 @@ export const DEFAULT_SETTINGS: SystemSettings = {
     riskAge: 6,
   },
   demoSeeded: false,
+  sessionTimeoutMinutes: 30,
+  sessionWarningSeconds: 120,
+  enforceProjectAssignment: false,
   updatedBy: 'System Default',
   updatedAt: new Date().toISOString(),
 };

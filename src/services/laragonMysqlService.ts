@@ -93,13 +93,46 @@ function isNgrokUrl(url: string): boolean {
   }
 }
 
+export interface LaragonAuthUser {
+  uid: string;
+  name: string;
+  email: string;
+  role: 'Administrator' | 'Executive' | 'Project Manager' | 'Site Engineer' | 'Consultant' | 'Finance';
+  organisation: string;
+  tenantId: string;
+  accountStatus: 'Active' | 'Suspended' | 'Pending';
+  assignedProjectIds: string[];
+  lastLoginAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LaragonAuthResult {
+  ok: boolean;
+  user?: LaragonAuthUser;
+  token?: string;
+  error?: string;
+  status?: number;
+}
+
 class LaragonMysqlService {
+  // Held strictly in JS memory — never persisted in localStorage or sessionStorage
+  private authToken: string | null = null;
+
   private currentStatus: BridgeStatus = {
     mode: 'PREVIEW_FALLBACK',
     endpointUrl: this.getEndpointUrl(),
     lastCheckedAt: new Date().toISOString(),
     message: 'Initializing MySQL bridge...',
   };
+
+  public hasAuthToken(): boolean {
+    return Boolean(this.authToken);
+  }
+
+  public clearAuthToken(): void {
+    this.authToken = null;
+  }
 
   /**
    * Resolves the active API URL (checks runtime tunnel override first, then .env, then localhost)
@@ -152,10 +185,173 @@ class LaragonMysqlService {
     if (tenantId) {
       headers['X-Tenant-ID'] = tenantId;
     }
+    if (this.authToken) {
+      headers['Authorization'] = `Bearer ${this.authToken}`;
+    }
     if (isNgrokUrl(endpointUrl)) {
       headers['ngrok-skip-browser-warning'] = 'true';
     }
     return headers;
+  }
+
+  private async authRequest(
+    route: string,
+    options: { method: 'GET' | 'POST'; tenantId?: string; body?: unknown }
+  ): Promise<LaragonAuthResult> {
+    const endpointUrl = this.getEndpointUrl();
+
+    if (this.isBlockedMixedContent(endpointUrl)) {
+      return {
+        ok: false,
+        error:
+          'This HTTPS preview cannot reach a local http:// Laragon URL directly. Configure an HTTPS tunnel URL (ngrok/cloudflared) in Admin & System Settings or VITE_LARAGON_API_URL.',
+      };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+    try {
+      const res = await fetch(`${endpointUrl}?route=${encodeURIComponent(route)}`, {
+        method: options.method,
+        headers: this.buildHeaders(endpointUrl, options.tenantId, options.method === 'POST'),
+        body: options.body ? JSON.stringify(options.body) : undefined,
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      const text = await res.text();
+      if (text.includes('ERR_NGROK_6024')) {
+        return {
+          ok: false,
+          status: res.status,
+          error:
+            'Blocked by ngrok browser warning. Add "ngrok-skip-browser-warning" to Access-Control-Allow-Headers in your local api.php.',
+        };
+      }
+
+      let json: { ok?: boolean; data?: { user?: LaragonAuthUser; token?: string }; user?: LaragonAuthUser; token?: string; error?: string } | null = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return {
+          ok: false,
+          status: res.status,
+          error: `Laragon API returned an unexpected non-JSON response (HTTP ${res.status}).`,
+        };
+      }
+
+      if (res.status === 404 || json?.error?.toLowerCase() === 'unknown route') {
+        return {
+          ok: false,
+          status: 404,
+          error:
+            'Your Laragon api.php does not have the auth routes yet (404 Unknown route). Add laragon-setup/auth_routes.php and run laragon-setup/auth_schema.sql in MySQL.',
+        };
+      }
+
+      if (!res.ok || !json?.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          error: json?.error || `Authentication failed (HTTP ${res.status}).`,
+        };
+      }
+
+      const payload = json.data ?? json;
+      return {
+        ok: true,
+        user: payload.user,
+        token: payload.token,
+        status: res.status,
+      };
+    } catch (err) {
+      clearTimeout(timeoutId);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      if (isAbort) {
+        return {
+          ok: false,
+          error: 'Timed out while reaching your Laragon API. Check that Laragon and your tunnel are running.',
+        };
+      }
+      return {
+        ok: false,
+        error: isNgrokUrl(endpointUrl)
+          ? 'Could not reach Laragon via ngrok. Ensure ngrok is running and api.php allows "ngrok-skip-browser-warning" in Access-Control-Allow-Headers.'
+          : 'Could not reach your Laragon API server. Verify the URL and CORS headers.',
+      };
+    }
+  }
+
+  public async registerWithLaragon(payload: {
+    name: string;
+    email: string;
+    password: string;
+    organisation?: string;
+    tenantId?: string;
+  }): Promise<LaragonAuthResult> {
+    const result = await this.authRequest('auth/register', {
+      method: 'POST',
+      tenantId: payload.tenantId,
+      body: {
+        name: payload.name.trim(),
+        email: payload.email.trim().toLowerCase(),
+        password: payload.password,
+        organisation: payload.organisation?.trim() || 'NXIR360 Infrastructure Ltd',
+        tenantId: payload.tenantId || 'tenant-gov-ng',
+      },
+    });
+    if (result.ok && result.token) {
+      this.authToken = result.token;
+      this.currentStatus = {
+        mode: 'CONNECTED_LIVE',
+        endpointUrl: this.getEndpointUrl(),
+        lastCheckedAt: new Date().toISOString(),
+        message: 'Connected to Laragon MySQL',
+      };
+    }
+    return result;
+  }
+
+  public async loginWithLaragon(payload: {
+    email: string;
+    password: string;
+  }): Promise<LaragonAuthResult> {
+    const result = await this.authRequest('auth/login', {
+      method: 'POST',
+      body: {
+        email: payload.email.trim().toLowerCase(),
+        password: payload.password,
+      },
+    });
+    if (result.ok && result.token) {
+      this.authToken = result.token;
+      this.currentStatus = {
+        mode: 'CONNECTED_LIVE',
+        endpointUrl: this.getEndpointUrl(),
+        lastCheckedAt: new Date().toISOString(),
+        message: 'Connected to Laragon MySQL',
+      };
+    }
+    return result;
+  }
+
+  public async getLaragonCurrentUser(): Promise<LaragonAuthResult> {
+    if (!this.authToken) {
+      return { ok: false, error: 'No active Laragon session token.' };
+    }
+    return this.authRequest('auth/me', { method: 'GET' });
+  }
+
+  public async logoutLaragon(): Promise<void> {
+    if (this.authToken) {
+      try {
+        await this.authRequest('auth/logout', { method: 'POST' });
+      } catch {
+        // always clear in-memory token
+      }
+    }
+    this.authToken = null;
   }
 
   /**

@@ -15,6 +15,7 @@
         "organisation": { "type": "string", "maxLength": 160 },
         "accountStatus": { "type": "string", "enum": ["Active", "Suspended", "Pending"] },
         "assignedProjectIds": { "type": "array" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -43,6 +44,9 @@
         "attentionMin": { "type": "number" },
         "weights": { "type": "object" },
         "demoSeeded": { "type": "boolean" },
+        "sessionTimeoutMinutes": { "type": "number" },
+        "sessionWarningSeconds": { "type": "number" },
+        "enforceProjectAssignment": { "type": "boolean" },
         "updatedBy": { "type": "string", "maxLength": 160 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

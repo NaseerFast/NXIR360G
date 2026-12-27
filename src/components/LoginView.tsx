@@ -1,15 +1,99 @@
-import React from 'react';
-import { ShieldCheck, MapPin, Camera, WifiOff, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  ShieldCheck,
+  MapPin,
+  Camera,
+  WifiOff,
+  ArrowRight,
+  Clock,
+  X,
+  Eye,
+  EyeOff,
+  Database,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { laragonMysqlService } from '../services/laragonMysqlService';
+import { GOV_TENANT_ID, PRIV_TENANT_ID } from '../context/TenantContext';
 import { SafeImage } from './ui/Primitives';
 
 export function LoginView() {
-  const { signInWithGoogle, signingIn, authError } = useApp();
+  const {
+    signInWithLaragon,
+    registerWithLaragon,
+    signInWithGoogle,
+    signingIn,
+    authError,
+    clearAuthError,
+    sessionNotice,
+    clearSessionNotice,
+  } = useApp();
+
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [organisation, setOrganisation] = useState('');
+  const [tenantId, setTenantId] = useState<string>(GOV_TENANT_ID);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const endpointUrl = laragonMysqlService.getEndpointUrl();
+  const displayError = localError || authError;
+
+  const switchMode = (next: 'login' | 'signup') => {
+    setMode(next);
+    setLocalError(null);
+    clearAuthError();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    clearAuthError();
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setLocalError('Please enter a valid email address.');
+      return;
+    }
+
+    if (mode === 'login') {
+      if (!password) {
+        setLocalError('Please enter your password.');
+        return;
+      }
+      await signInWithLaragon({ email: cleanEmail, password });
+      return;
+    }
+
+    // Signup validation
+    if (name.trim().length < 2) {
+      setLocalError('Please enter your full name.');
+      return;
+    }
+    if (password.length < 8) {
+      setLocalError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setLocalError('Passwords do not match.');
+      return;
+    }
+
+    await registerWithLaragon({
+      name: name.trim(),
+      email: cleanEmail,
+      password,
+      organisation: organisation.trim() || undefined,
+      tenantId,
+    });
+  };
 
   return (
     <div className="min-h-screen bg-[#f5f7fa] grid lg:grid-cols-12">
       {/* Left Brand / Infrastructure Split */}
-      <div className="relative lg:col-span-7 bg-slate-900 min-h-[340px] lg:min-h-screen overflow-hidden flex flex-col justify-between">
+      <div className="relative lg:col-span-7 bg-slate-900 min-h-[300px] lg:min-h-screen overflow-hidden flex flex-col justify-between">
         <SafeImage
           src="/src/assets/images/login_hero_highway_1798316704139.jpg"
           alt="Multi-lane government highway interchange construction project in Abuja, Nigeria"
@@ -68,28 +152,219 @@ export function LoginView() {
 
       {/* Right Authentication Panel */}
       <div className="lg:col-span-5 flex items-center justify-center p-6 sm:p-10 bg-white">
-        <div className="w-full max-w-sm space-y-6">
+        <div className="w-full max-w-sm space-y-5">
           <div>
-            <h2 className="text-2xl font-display font-bold text-slate-900">Sign in to workspace</h2>
-            <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-              Access your assigned government construction projects, mobile field reports, review queue, and executive dashboards.
+            <h2 className="text-2xl font-display font-bold text-slate-900">
+              {mode === 'login' ? 'Sign in to workspace' : 'Create your account'}
+            </h2>
+            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+              Authenticates directly against your Laragon MySQL server.
             </p>
           </div>
 
-          {authError && (
+          {/* Mode Tabs */}
+          <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-lg border border-slate-200">
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className={`h-8 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                mode === 'login'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('signup')}
+              className={`h-8 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                mode === 'signup'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+
+          {sessionNotice && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed flex items-start gap-2"
+            >
+              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+              <span className="flex-1">{sessionNotice}</span>
+              <button
+                type="button"
+                onClick={clearSessionNotice}
+                aria-label="Dismiss notice"
+                className="text-amber-700 hover:text-amber-950 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {displayError && (
             <div
               role="alert"
               className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 leading-relaxed"
             >
-              {authError}
+              {displayError}
             </div>
           )}
+
+          <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+            {mode === 'signup' && (
+              <div>
+                <label htmlFor="auth-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Full Name
+                </label>
+                <input
+                  id="auth-name"
+                  type="text"
+                  autoComplete="name"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Engr. Amina Yusuf"
+                  className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                />
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                Email Address
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@company.com"
+                className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+              />
+            </div>
+
+            {mode === 'signup' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="auth-org" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Organisation
+                  </label>
+                  <input
+                    id="auth-org"
+                    type="text"
+                    value={organisation}
+                    onChange={(e) => setOrganisation(e.target.value)}
+                    placeholder="Ministry / Firm"
+                    className="w-full h-10 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="auth-tenant" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Workspace Sector
+                  </label>
+                  <select
+                    id="auth-tenant"
+                    value={tenantId}
+                    onChange={(e) => setTenantId(e.target.value)}
+                    className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                  >
+                    <option value={GOV_TENANT_ID}>Government</option>
+                    <option value={PRIV_TENANT_ID}>Private Developer</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter password'}
+                  className="w-full h-10 pl-3 pr-10 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {mode === 'signup' && (
+              <div>
+                <label htmlFor="auth-confirm" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Confirm Password
+                </label>
+                <input
+                  id="auth-confirm"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={signingIn}
+              className="w-full h-11 flex items-center justify-center gap-2 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+            >
+              <span>
+                {signingIn
+                  ? mode === 'login'
+                    ? 'Signing in...'
+                    : 'Creating account...'
+                  : mode === 'login'
+                  ? 'Sign In'
+                  : 'Create Account'}
+              </span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-mono truncate">
+            <Database className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+            <span className="truncate" title={endpointUrl}>
+              {endpointUrl}
+            </span>
+          </div>
+
+          <div className="relative py-1">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-slate-200" />
+            </div>
+            <div className="relative flex justify-center">
+              <span className="bg-white px-2.5 text-[11px] text-slate-400">or</span>
+            </div>
+          </div>
 
           <button
             type="button"
             disabled={signingIn}
-            onClick={signInWithGoogle}
-            className="w-full h-12 flex items-center justify-center gap-3 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+            onClick={() => void signInWithGoogle()}
+            className="w-full h-10 flex items-center justify-center gap-2.5 px-4 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -97,20 +372,16 @@ export function LoginView() {
                 d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
               />
             </svg>
-            <span>{signingIn ? 'Signing in...' : 'Continue with Google'}</span>
-            <ArrowRight className="w-4 h-4 ml-auto opacity-75" />
+            <span>Continue with Google (Firebase)</span>
           </button>
 
-          <div className="border-t border-slate-200 pt-5 space-y-3">
-            <div className="flex items-start gap-2.5 text-xs text-slate-600">
+          <div className="border-t border-slate-200 pt-4 space-y-2.5">
+            <div className="flex items-start gap-2 text-[11px] text-slate-600">
               <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
               <span>
-                Role-based access control enforces separate permissions for Administrators, Executives, Project Managers, Site Engineers, Consultants, and Finance teams.
+                Sessions use in-memory Bearer tokens with automatic inactivity timeout and role-based route protection.
               </span>
             </div>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Demonstration Notice: Seeded projects, values, and inspection logs provided inside the workspace are demonstration data modeled on Nigerian public infrastructure projects and are not live government records.
-            </p>
           </div>
         </div>
       </div>

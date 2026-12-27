@@ -86,6 +86,14 @@ service cloud.firestore {
       return isBootstrappedAdmin() || (isVerified() && hasProfile() && get(userDocPath(request.auth.uid)).data.accountStatus == 'Active');
     }
 
+    function isNotExecutive() {
+      return isAdmin() || (isOrgMember() && myRole() != 'Executive');
+    }
+
+    function isFinanceViewer() {
+      return isAdmin() || (isOrgMember() && myRole() in ['Executive', 'Project Manager', 'Finance', 'Consultant']);
+    }
+
     function isNonEmptyStr(val, maxLen) {
       return val is string && val.size() >= 1 && val.size() <= maxLen;
     }
@@ -332,7 +340,10 @@ service cloud.firestore {
     function isValidSettings(data) {
       return data.keys().hasAll(['healthyMin', 'attentionMin'])
         && data.healthyMin is number && data.healthyMin >= 50 && data.healthyMin <= 100
-        && data.attentionMin is number && data.attentionMin >= 10 && data.attentionMin < data.healthyMin;
+        && data.attentionMin is number && data.attentionMin >= 10 && data.attentionMin < data.healthyMin
+        && (!('sessionTimeoutMinutes' in data) || (data.sessionTimeoutMinutes is number && data.sessionTimeoutMinutes >= 5 && data.sessionTimeoutMinutes <= 240))
+        && (!('sessionWarningSeconds' in data) || (data.sessionWarningSeconds is number && data.sessionWarningSeconds >= 30 && data.sessionWarningSeconds <= 300))
+        && (!('enforceProjectAssignment' in data) || (data.enforceProjectAssignment is bool));
     }
 
     // Users (contains PII email -> isolated)
@@ -350,7 +361,7 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().role == existing().role
           && incoming().accountStatus == existing().accountStatus
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'organisation', 'updatedAt']))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'organisation', 'lastLoginAt', 'updatedAt']))
       );
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -402,7 +413,7 @@ service cloud.firestore {
       allow create: if isValidId(siteId) && isManagerOrAdmin() && incomingTenantMatches() && isValidSite(incoming());
       allow update: if isValidId(siteId) && docTenantMatches() && incomingTenantMatches() && isValidSite(incoming()) && incoming().projectId == existing().projectId && (
         isManagerOrAdmin() ||
-        (isOrgMember() && incoming().diff(existing()).affectedKeys().hasOnly(['lastReportDate', 'updatedAt']))
+        (isNotExecutive() && incoming().diff(existing()).affectedKeys().hasOnly(['lastReportDate', 'updatedAt']))
       );
       allow delete: if isValidId(siteId) && isManagerOrAdmin() && docTenantMatches();
     }
@@ -415,7 +426,7 @@ service cloud.firestore {
       allow update: if isValidId(activityId) && docTenantMatches() && incomingTenantMatches() && isValidActivity(incoming()) && incoming().projectId == existing().projectId && (
         isManagerOrAdmin() ||
         (isReviewer() && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'actualProgress', 'updatedAt'])) ||
-        (isOrgMember() && incoming().diff(existing()).affectedKeys().hasOnly(['actualProgress', 'verificationStatus', 'updatedAt']) && incoming().verificationStatus == 'Pending Verification')
+        (isNotExecutive() && incoming().diff(existing()).affectedKeys().hasOnly(['actualProgress', 'verificationStatus', 'updatedAt']) && incoming().verificationStatus == 'Pending Verification')
       );
       allow delete: if isValidId(activityId) && isManagerOrAdmin() && docTenantMatches();
     }
@@ -424,7 +435,7 @@ service cloud.firestore {
     match /fieldReports/{reportId} {
       allow get: if isValidId(reportId) && docTenantMatches();
       allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(reportId) && isOrgMember() && incomingTenantMatches() && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(reportId) && isNotExecutive() && incomingTenantMatches() && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
       allow update: if isValidId(reportId) && docTenantMatches() && incomingTenantMatches() && isValidFieldReport(incoming()) && incoming().projectId == existing().projectId && incoming().reporterUid == existing().reporterUid && (
         isAdmin() ||
         isReviewer() ||
@@ -437,7 +448,7 @@ service cloud.firestore {
     match /evidence/{evidenceId} {
       allow get: if isValidId(evidenceId) && docTenantMatches();
       allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(evidenceId) && isOrgMember() && incomingTenantMatches() && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(evidenceId) && isNotExecutive() && incomingTenantMatches() && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
       allow update: if isValidId(evidenceId) && isReviewer() && docTenantMatches() && incomingTenantMatches() && isValidEvidence(incoming()) && incoming().projectId == existing().projectId && incoming().uploaderUid == existing().uploaderUid;
       allow delete: if isValidId(evidenceId) && isAdmin();
     }
@@ -446,8 +457,8 @@ service cloud.firestore {
     match /risks/{riskId} {
       allow get: if isValidId(riskId) && docTenantMatches();
       allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(riskId) && isOrgMember() && incomingTenantMatches() && isValidRisk(incoming());
-      allow update: if isValidId(riskId) && docTenantMatches() && incomingTenantMatches() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
+      allow create: if isValidId(riskId) && isNotExecutive() && incomingTenantMatches() && isValidRisk(incoming());
+      allow update: if isValidId(riskId) && isNotExecutive() && docTenantMatches() && incomingTenantMatches() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(riskId) && isManagerOrAdmin() && docTenantMatches();
     }
 
@@ -455,8 +466,8 @@ service cloud.firestore {
     match /issues/{issueId} {
       allow get: if isValidId(issueId) && docTenantMatches();
       allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(issueId) && isOrgMember() && incomingTenantMatches() && isValidIssue(incoming());
-      allow update: if isValidId(issueId) && docTenantMatches() && incomingTenantMatches() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
+      allow create: if isValidId(issueId) && isNotExecutive() && incomingTenantMatches() && isValidIssue(incoming());
+      allow update: if isValidId(issueId) && isNotExecutive() && docTenantMatches() && incomingTenantMatches() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(issueId) && isManagerOrAdmin() && docTenantMatches();
     }
 
@@ -464,7 +475,7 @@ service cloud.firestore {
     match /inspections/{inspectionId} {
       allow get: if isValidId(inspectionId) && docTenantMatches();
       allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(inspectionId) && isOrgMember() && incomingTenantMatches() && isValidInspection(incoming());
+      allow create: if isValidId(inspectionId) && isNotExecutive() && incomingTenantMatches() && isValidInspection(incoming());
       allow update: if isValidId(inspectionId) && isReviewer() && docTenantMatches() && incomingTenantMatches() && isValidInspection(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(inspectionId) && isAdmin();
     }
@@ -478,19 +489,19 @@ service cloud.firestore {
       allow delete: if isValidId(instructionId) && isAdmin();
     }
 
-    // Payment Certificates / Milestone Drawdowns (tenant-isolated)
+    // Payment Certificates / Milestone Drawdowns (tenant-isolated, restricted to finance-viewing roles)
     match /paymentCertificates/{certificateId} {
-      allow get: if isValidId(certificateId) && docTenantMatches();
-      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow get: if isValidId(certificateId) && isFinanceViewer() && docTenantMatches();
+      allow list: if isAdmin() || (isFinanceViewer() && resource.data.tenantId == myTenantId());
       allow create: if isValidId(certificateId) && isFinanceOrAdmin() && incomingTenantMatches() && isValidPayment(incoming());
       allow update: if isValidId(certificateId) && isFinanceOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidPayment(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(certificateId) && isAdmin();
     }
 
-    // Variations / Change Orders (tenant-isolated)
+    // Variations / Change Orders (tenant-isolated, restricted to finance-viewing roles)
     match /variations/{variationId} {
-      allow get: if isValidId(variationId) && docTenantMatches();
-      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow get: if isValidId(variationId) && isFinanceViewer() && docTenantMatches();
+      allow list: if isAdmin() || (isFinanceViewer() && resource.data.tenantId == myTenantId());
       allow create: if isValidId(variationId) && isFinanceOrAdmin() && incomingTenantMatches() && isValidVariation(incoming());
       allow update: if isValidId(variationId) && isFinanceOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidVariation(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(variationId) && isAdmin();
@@ -500,7 +511,7 @@ service cloud.firestore {
     match /documents/{docId} {
       allow get: if isValidId(docId) && docTenantMatches();
       allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(docId) && isOrgMember() && incomingTenantMatches() && isValidDocument(incoming());
+      allow create: if isValidId(docId) && isNotExecutive() && incomingTenantMatches() && isValidDocument(incoming());
       allow update: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidDocument(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches();
     }

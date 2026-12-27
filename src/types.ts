@@ -106,6 +106,7 @@ export interface UserProfile {
   tenantId?: string;
   accountStatus: AccountStatus;
   assignedProjectIds: string[];
+  lastLoginAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -138,6 +139,9 @@ export interface SystemSettings {
   attentionMin: number;
   weights: HealthWeights;
   demoSeeded: boolean;
+  sessionTimeoutMinutes?: number;
+  sessionWarningSeconds?: number;
+  enforceProjectAssignment?: boolean;
   updatedBy: string;
   updatedAt: string;
 }

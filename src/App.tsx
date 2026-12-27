@@ -28,6 +28,12 @@ import {
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AppProvider, useApp } from './context/AppContext';
 import { DatabaseBridgeBadge } from './components/DatabaseBridgeBadge';
+import {
+  AccessRestrictedView,
+  AccountStatusGate,
+  SessionTimerBadge,
+  SessionWarningModal,
+} from './components/AuthGuards';
 import type { PageRoute, UserRole } from './types';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoginView } from './components/LoginView';
@@ -95,7 +101,7 @@ const NAV_GROUPS: {
 function WorkspaceShell() {
   const {
     authReady,
-    firebaseUser,
+    isAuthenticated,
     profile,
     activeRole,
     previewRole,
@@ -111,6 +117,13 @@ function WorkspaceShell() {
     logout,
     toasts,
     dismissToast,
+    canAccess,
+    hasPermission,
+    isProjectScoped,
+    sessionRemainingSeconds,
+    sessionWarningOpen,
+    extendSession,
+    refreshAllData,
   } = useApp();
 
   const {
@@ -138,8 +151,21 @@ function WorkspaceShell() {
     );
   }
 
-  if (!firebaseUser || !profile) {
+  if (!isAuthenticated || !profile) {
     return <LoginView />;
+  }
+
+  if (profile.accountStatus !== 'Active') {
+    return (
+      <AccountStatusGate
+        profile={profile}
+        onLogout={logout}
+        onRecheck={() => {
+          void refreshAllData();
+          window.location.reload();
+        }}
+      />
+    );
   }
 
   const pendingSyncCount = offlineQueue.filter((q) => q.syncState !== 'Draft').length;
@@ -147,8 +173,17 @@ function WorkspaceShell() {
   const awaitingReviewCount = fieldReports.filter(
     (r) => r.submissionStatus === 'Submitted' || r.submissionStatus === 'Under review'
   ).length;
+  const canSubmitFieldReport = hasPermission('fieldReport.submit');
+
+  const visibleNavGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => canAccess(item.route)),
+  })).filter((group) => group.items.length > 0);
 
   const renderPage = () => {
+    if (!canAccess(route)) {
+      return <AccessRestrictedView route={route} activeRole={activeRole} onReturn={navigate} />;
+    }
     switch (route) {
       case 'dashboard':
         return <ExecutiveDashboardView />;
@@ -220,7 +255,7 @@ function WorkspaceShell() {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-        {NAV_GROUPS.map((group) => (
+        {visibleNavGroups.map((group) => (
           <div key={group.title} className="space-y-1">
             <div className="px-2.5 text-[11px] font-semibold text-slate-400 mb-1.5">
               {group.title}
@@ -296,14 +331,18 @@ function WorkspaceShell() {
             </select>
           </div>
         )}
+        <SessionTimerBadge remainingSeconds={sessionRemainingSeconds} onExtend={extendSession} />
         <div className="flex items-center justify-between gap-2 pt-1">
           <div className="min-w-0">
             <div className="text-xs font-semibold text-white truncate">{profile.name}</div>
-            <div className="text-[11px] text-slate-400 truncate">{activeRole}</div>
+            <div className="text-[11px] text-slate-400 truncate">
+              {activeRole}
+              {isProjectScoped ? ' · Scoped' : ''}
+            </div>
           </div>
           <button
             type="button"
-            onClick={logout}
+            onClick={() => void logout()}
             title="Sign out"
             aria-label="Sign out"
             className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg cursor-pointer shrink-0"
@@ -395,27 +434,31 @@ function WorkspaceShell() {
 
           <div className="flex items-center gap-2 shrink-0">
             <DatabaseBridgeBadge onClick={() => navigate('settings')} />
-            <button
-              type="button"
-              onClick={() => navigate('pending-sync')}
-              className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border whitespace-nowrap cursor-pointer ${
-                isOnline
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-amber-50 border-amber-300 text-amber-900'
-              }`}
-            >
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
-              {pendingSyncCount > 0 && <span className="font-mono">({pendingSyncCount})</span>}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('field-report', { draftId: null })}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap cursor-pointer"
-            >
-              <ClipboardPlus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Field Report</span>
-            </button>
+            {canAccess('pending-sync') && (
+              <button
+                type="button"
+                onClick={() => navigate('pending-sync')}
+                className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border whitespace-nowrap cursor-pointer ${
+                  isOnline
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-300 text-amber-900'
+                }`}
+              >
+                {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
+                {pendingSyncCount > 0 && <span className="font-mono">({pendingSyncCount})</span>}
+              </button>
+            )}
+            {canSubmitFieldReport && (
+              <button
+                type="button"
+                onClick={() => navigate('field-report', { draftId: null })}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+              >
+                <ClipboardPlus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Field Report</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -441,34 +484,46 @@ function WorkspaceShell() {
           )}
         </main>
 
-        {/* Mobile Bottom Thumb Navigation */}
-        <nav className="lg:hidden fixed bottom-0 left-0 right-0 h-16 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-4 z-30 no-print">
+        {/* Mobile Bottom Thumb Navigation (role-filtered) */}
+        <nav className="lg:hidden fixed bottom-0 left-0 right-0 h-16 bg-white/95 backdrop-blur border-t border-slate-200 flex z-30 no-print">
           {(
             [
               { route: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
               { route: 'projects', label: 'Projects', icon: FolderKanban },
               { route: 'field-report', label: 'Report', icon: ClipboardPlus },
               { route: 'review-queue', label: 'Review', icon: CheckSquare },
+              { route: 'payments', label: 'Finance', icon: Receipt },
+              { route: 'map', label: 'Map', icon: MapPin },
             ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = route === item.route;
-            return (
-              <button
-                key={item.route}
-                type="button"
-                onClick={() => navigate(item.route, item.route === 'field-report' ? { draftId: null } : undefined)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
-                  active ? 'text-amber-800' : 'text-slate-500'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+          )
+            .filter((item) => canAccess(item.route))
+            .slice(0, 4)
+            .map((item) => {
+              const Icon = item.icon;
+              const active = route === item.route;
+              return (
+                <button
+                  key={item.route}
+                  type="button"
+                  onClick={() => navigate(item.route, item.route === 'field-report' ? { draftId: null } : undefined)}
+                  className={`flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+                    active ? 'text-amber-800' : 'text-slate-500'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
         </nav>
       </div>
+
+      <SessionWarningModal
+        open={sessionWarningOpen}
+        remainingSeconds={sessionRemainingSeconds}
+        onExtend={extendSession}
+        onLogout={logout}
+      />
 
       {/* Toast Stack */}
       <div className="fixed bottom-20 lg:bottom-5 right-4 z-50 space-y-2 max-w-sm w-full pointer-events-none">
