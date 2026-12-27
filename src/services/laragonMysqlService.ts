@@ -67,8 +67,9 @@ const STORAGE_KEYS = {
   FALLBACK_STORE: 'nxir360_mysql_fallback_ledger',
 };
 
-const DEFAULT_LOCAL_URL =
-  import.meta.env.VITE_LARAGON_API_URL || 'http://localhost/nxir360-api/api.php';
+const DEFAULT_API_URL =
+  import.meta.env.VITE_LARAGON_API_URL ||
+  'https://806c-105-117-23-125.ngrok-free.app/nxir360-api/api.php';
 
 function normalizeEndpointUrl(raw: string): string {
   const withoutQuery = raw.trim().split('?')[0].replace(/\/+$/, '');
@@ -135,16 +136,23 @@ class LaragonMysqlService {
   }
 
   /**
-   * Resolves the active API URL (checks runtime tunnel override first, then .env, then localhost)
+   * Resolves the active API URL (checks runtime tunnel override first, then .env, then default ngrok URL)
    */
   public getEndpointUrl(): string {
     if (typeof window !== 'undefined') {
       const savedTunnel = localStorage.getItem(STORAGE_KEYS.TUNNEL_URL);
       if (savedTunnel && savedTunnel.trim().length > 0) {
-        return normalizeEndpointUrl(savedTunnel);
+        const normalizedSaved = normalizeEndpointUrl(savedTunnel);
+        const isLegacyLocalhost =
+          normalizedSaved === 'http://localhost/nxir360-api/api.php';
+        if (window.location.protocol === 'https:' && isLegacyLocalhost) {
+          localStorage.removeItem(STORAGE_KEYS.TUNNEL_URL);
+        } else {
+          return normalizedSaved;
+        }
       }
     }
-    return normalizeEndpointUrl(DEFAULT_LOCAL_URL);
+    return normalizeEndpointUrl(DEFAULT_API_URL);
   }
 
   /**
