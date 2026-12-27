@@ -70,6 +70,29 @@ const STORAGE_KEYS = {
 const DEFAULT_LOCAL_URL =
   import.meta.env.VITE_LARAGON_API_URL || 'http://localhost/nxir360-api/api.php';
 
+function normalizeEndpointUrl(raw: string): string {
+  const withoutQuery = raw.trim().split('?')[0].replace(/\/+$/, '');
+  if (!withoutQuery) return '';
+  if (/\.php$/i.test(withoutQuery)) {
+    return withoutQuery;
+  }
+  return `${withoutQuery}/nxir360-api/api.php`;
+}
+
+function isNgrokUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host.endsWith('.ngrok-free.app') ||
+      host.endsWith('.ngrok-free.dev') ||
+      host.endsWith('.ngrok.io') ||
+      host.endsWith('.ngrok.app')
+    );
+  } catch {
+    return false;
+  }
+}
+
 class LaragonMysqlService {
   private currentStatus: BridgeStatus = {
     mode: 'PREVIEW_FALLBACK',
@@ -85,10 +108,10 @@ class LaragonMysqlService {
     if (typeof window !== 'undefined') {
       const savedTunnel = localStorage.getItem(STORAGE_KEYS.TUNNEL_URL);
       if (savedTunnel && savedTunnel.trim().length > 0) {
-        return savedTunnel.trim();
+        return normalizeEndpointUrl(savedTunnel);
       }
     }
-    return DEFAULT_LOCAL_URL;
+    return normalizeEndpointUrl(DEFAULT_LOCAL_URL);
   }
 
   /**
@@ -96,10 +119,11 @@ class LaragonMysqlService {
    */
   public setRuntimeEndpointUrl(url: string): void {
     if (typeof window === 'undefined') return;
-    if (!url.trim()) {
+    const normalized = normalizeEndpointUrl(url);
+    if (!normalized) {
       localStorage.removeItem(STORAGE_KEYS.TUNNEL_URL);
     } else {
-      localStorage.setItem(STORAGE_KEYS.TUNNEL_URL, url.trim());
+      localStorage.setItem(STORAGE_KEYS.TUNNEL_URL, normalized);
     }
   }
 
@@ -120,8 +144,22 @@ class LaragonMysqlService {
     return isHttpsPage && isLocalHttpTarget;
   }
 
+  private buildHeaders(endpointUrl: string, tenantId?: string, includeJson = false): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (includeJson) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (tenantId) {
+      headers['X-Tenant-ID'] = tenantId;
+    }
+    if (isNgrokUrl(endpointUrl)) {
+      headers['ngrok-skip-browser-warning'] = 'true';
+    }
+    return headers;
+  }
+
   /**
-   * Pings `api.php?route=health` with a 2.5s timeout to decide Live vs. Preview Fallback mode
+   * Pings `api.php?route=health` to decide Live vs. Preview Fallback mode
    */
   public async checkHealth(): Promise<BridgeStatus> {
     const endpointUrl = this.getEndpointUrl();
@@ -138,17 +176,29 @@ class LaragonMysqlService {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
 
     try {
       const res = await fetch(`${endpointUrl}?route=health`, {
         method: 'GET',
+        headers: this.buildHeaders(endpointUrl),
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
 
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
+      const text = await res.text();
+      if (text.includes('ERR_NGROK_6024')) {
+        this.currentStatus = {
+          mode: 'PREVIEW_FALLBACK',
+          endpointUrl,
+          lastCheckedAt: now,
+          message: 'Blocked by ngrok browser warning — ensure api.php allows ngrok-skip-browser-warning header',
+        };
+        return this.currentStatus;
+      }
+
+      const json = JSON.parse(text);
 
       if (json?.ok) {
         this.currentStatus = {
@@ -162,11 +212,14 @@ class LaragonMysqlService {
       throw new Error('Invalid health payload');
     } catch {
       clearTimeout(timeoutId);
+      const isNgrok = isNgrokUrl(endpointUrl);
       this.currentStatus = {
         mode: 'PREVIEW_FALLBACK',
         endpointUrl,
         lastCheckedAt: now,
-        message: 'Simulated Local Ledger (Laragon unreachable)',
+        message: isNgrok
+          ? 'Simulated Local Ledger (ngrok unreachable or CORS header missing ngrok-skip-browser-warning)'
+          : 'Simulated Local Ledger (Laragon unreachable)',
       };
       return this.currentStatus;
     }
@@ -188,12 +241,7 @@ class LaragonMysqlService {
 
     if (this.currentStatus.mode === 'CONNECTED_LIVE' && !this.isBlockedMixedContent(endpointUrl)) {
       try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-        };
-        if (tenantId) {
-          headers['X-Tenant-ID'] = tenantId;
-        }
+        const headers = this.buildHeaders(endpointUrl, tenantId, true);
 
         const res = await fetch(`${endpointUrl}?route=${encodeURIComponent(route)}`, {
           method,

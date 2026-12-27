@@ -11,6 +11,7 @@ import { MapPin, ExternalLink, Layers, Crosshair, Globe } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import {
+  MAPLIBRE_WORKER_URL,
   NIGERIA_DEFAULT_VIEW,
   getCustomPmtilesUrl,
   getSavedBasemapPreset,
@@ -253,6 +254,7 @@ export function GisMapView() {
               ref={mapRef}
               initialViewState={initialView}
               mapStyle={mapStyle}
+              workerUrl={MAPLIBRE_WORKER_URL}
               style={{ width: '100%', height: '100%' }}
               attributionControl={{ compact: true }}
             >

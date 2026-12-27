@@ -1,7 +1,28 @@
-import { addProtocol, type StyleSpecification } from 'maplibre-gl';
+import { addProtocol, setWorkerUrl, type StyleSpecification } from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Protocol } from 'pmtiles';
 
 export type BasemapPreset = 'liberty' | 'positron' | 'bright' | 'pmtiles';
+
+export const MAPLIBRE_WORKER_URL = maplibreWorkerUrl;
+
+let workerConfigured = false;
+
+/**
+ * Configures MapLibre GL to load its bundled ES module worker from the explicit
+ * asset URL emitted by Vite (avoids broken relative lookup inside .vite/deps/).
+ */
+export function ensureMaplibreWorker(): void {
+  if (workerConfigured || typeof window === 'undefined') return;
+  try {
+    setWorkerUrl(MAPLIBRE_WORKER_URL);
+    workerConfigured = true;
+  } catch (err) {
+    console.warn('MapLibre worker URL configuration skipped:', err);
+  }
+}
+
+ensureMaplibreWorker();
 
 export const NIGERIA_DEFAULT_VIEW = {
   longitude: 8.6753,

@@ -20,6 +20,7 @@ export function DatabaseBridgeSettings({ canAdmin }: { canAdmin: boolean }) {
     setTesting(true);
     try {
       laragonMysqlService.setRuntimeEndpointUrl(urlInput);
+      setUrlInput(laragonMysqlService.getEndpointUrl());
       const next = await laragonMysqlService.checkHealth();
       broadcast(next);
     } finally {
@@ -88,7 +89,7 @@ export function DatabaseBridgeSettings({ canAdmin }: { canAdmin: boolean }) {
             disabled={!canAdmin}
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="https://your-tunnel.trycloudflare.com/nxir360-api/api.php"
+            placeholder="https://your-tunnel.ngrok-free.app/nxir360-api/api.php"
             className="flex-1 h-10 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
           />
           {canAdmin && (
@@ -116,7 +117,7 @@ export function DatabaseBridgeSettings({ canAdmin }: { canAdmin: boolean }) {
           )}
         </div>
         <p className="text-[11px] text-slate-500 leading-relaxed">
-          When running inside an HTTPS cloud preview, calls to local <code className="font-mono">http://localhost</code> or <code className="font-mono">.test</code> endpoints are blocked by browser mixed-content rules and automatically fall back to a tenant-isolated local ledger. Paste an HTTPS tunnel URL above to mirror live to Laragon MySQL.
+          You can paste either the base HTTPS tunnel URL or the full <code className="font-mono">.../nxir360-api/api.php</code> path (missing <code className="font-mono">/nxir360-api/api.php</code> is appended automatically). For free-tier <code className="font-mono">ngrok</code> URLs, ensure <code className="font-mono">api.php</code> includes <code className="font-mono">ngrok-skip-browser-warning</code> in <code className="font-mono">Access-Control-Allow-Headers</code>.
         </p>
       </div>
     </div>

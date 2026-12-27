@@ -27,6 +27,32 @@ export default defineConfig(() => {
           }
         },
       },
+      // Serve MapLibre's pre-built ES module worker verbatim in dev so Vite's
+      // transform middleware does not inject "/@vite/client" into worker scope.
+      {
+        name: 'serve-maplibre-worker-raw',
+        apply: 'serve',
+        configureServer(server) {
+          const workerPath = path.resolve(
+            __dirname,
+            'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs',
+          );
+          server.middlewares.use((req, res, next) => {
+            const [pathname, query = ''] = (req.url ?? '').split('?');
+            if (
+              pathname === '/node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs' &&
+              !/\b(url|raw|import|inline)\b/.test(query) &&
+              fs.existsSync(workerPath)
+            ) {
+              res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-cache');
+              fs.createReadStream(workerPath).pipe(res);
+              return;
+            }
+            next();
+          });
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
