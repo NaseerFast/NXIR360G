@@ -37,12 +37,15 @@ import type {
   Site,
   SystemSettings,
   TeamDirectoryEntry,
+  Tenant,
   UserProfile,
   UserRole,
   Variation,
 } from '../types';
 import { computeProjectMetrics, DEFAULT_SETTINGS } from '../utils/calculations';
-import { buildDemoSeedBundle } from '../data/demoSeedData';
+import { buildDemoSeedBundle, GOV_TENANT_ID } from '../data/demoSeedData';
+import { useTenant } from './TenantContext';
+import { laragonMysqlService } from '../services/laragonMysqlService';
 import {
   getSimulatedOffline,
   loadOfflineQueue,
@@ -53,6 +56,9 @@ import {
 import { makeId } from '../utils/imageUtils';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'jaafar.nasir71@gmail.com';
+
+const inTenant = <T extends { tenantId?: string }>(item: T, tenantId: string) =>
+  (item.tenantId || GOV_TENANT_ID) === tenantId;
 
 interface ToastMessage {
   id: string;
@@ -152,7 +158,7 @@ interface AppContextValue {
   createVariation: (data: Omit<Variation, 'id'>) => Promise<string>;
   updateVariation: (id: string, data: Partial<Variation>) => Promise<void>;
   createDocument: (data: Omit<ProjectDocument, 'id'>) => Promise<string>;
-  updateUserAdmin: (uid: string, patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds'>>) => Promise<void>;
+  updateUserAdmin: (uid: string, patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds' | 'tenantId'>>) => Promise<void>;
   saveSettings: (next: SystemSettings) => Promise<void>;
 
   // Permissions helpers
@@ -177,6 +183,7 @@ export function useApp() {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const { activeTenantId, activeTenant, registerTenants, setActiveTenantId } = useTenant();
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -191,22 +198,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
   const [editingDraftLocalId, setEditingDraftLocalId] = useState<string | null>(null);
 
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [sites, setSites] = useState<Site[]>([]);
-  const [activities, setActivities] = useState<Activity[]>([]);
-  const [fieldReports, setFieldReports] = useState<FieldReport[]>([]);
-  const [evidence, setEvidence] = useState<Evidence[]>([]);
-  const [risks, setRisks] = useState<Risk[]>([]);
-  const [issues, setIssues] = useState<Issue[]>([]);
-  const [inspections, setInspections] = useState<Inspection[]>([]);
-  const [instructions, setInstructions] = useState<ConsultantInstruction[]>([]);
-  const [payments, setPayments] = useState<PaymentCertificate[]>([]);
-  const [variations, setVariations] = useState<Variation[]>([]);
-  const [documents, setDocuments] = useState<ProjectDocument[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [teamDirectory, setTeamDirectory] = useState<TeamDirectoryEntry[]>([]);
+  const [allProjects, setProjects] = useState<Project[]>([]);
+  const [allSites, setSites] = useState<Site[]>([]);
+  const [allActivities, setActivities] = useState<Activity[]>([]);
+  const [allFieldReports, setFieldReports] = useState<FieldReport[]>([]);
+  const [allEvidence, setEvidence] = useState<Evidence[]>([]);
+  const [allRisks, setRisks] = useState<Risk[]>([]);
+  const [allIssues, setIssues] = useState<Issue[]>([]);
+  const [allInspections, setInspections] = useState<Inspection[]>([]);
+  const [allInstructions, setInstructions] = useState<ConsultantInstruction[]>([]);
+  const [allPayments, setPayments] = useState<PaymentCertificate[]>([]);
+  const [allVariations, setVariations] = useState<Variation[]>([]);
+  const [allDocuments, setDocuments] = useState<ProjectDocument[]>([]);
+  const [allAuditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [allTeamDirectory, setTeamDirectory] = useState<TeamDirectoryEntry[]>([]);
   const [usersAdminList, setUsersAdminList] = useState<UserProfile[]>([]);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+
+  const projects = useMemo(() => allProjects.filter((x) => inTenant(x, activeTenantId)), [allProjects, activeTenantId]);
+  const sites = useMemo(() => allSites.filter((x) => inTenant(x, activeTenantId)), [allSites, activeTenantId]);
+  const activities = useMemo(() => allActivities.filter((x) => inTenant(x, activeTenantId)), [allActivities, activeTenantId]);
+  const fieldReports = useMemo(() => allFieldReports.filter((x) => inTenant(x, activeTenantId)), [allFieldReports, activeTenantId]);
+  const evidence = useMemo(() => allEvidence.filter((x) => inTenant(x, activeTenantId)), [allEvidence, activeTenantId]);
+  const risks = useMemo(() => allRisks.filter((x) => inTenant(x, activeTenantId)), [allRisks, activeTenantId]);
+  const issues = useMemo(() => allIssues.filter((x) => inTenant(x, activeTenantId)), [allIssues, activeTenantId]);
+  const inspections = useMemo(() => allInspections.filter((x) => inTenant(x, activeTenantId)), [allInspections, activeTenantId]);
+  const instructions = useMemo(() => allInstructions.filter((x) => inTenant(x, activeTenantId)), [allInstructions, activeTenantId]);
+  const payments = useMemo(() => allPayments.filter((x) => inTenant(x, activeTenantId)), [allPayments, activeTenantId]);
+  const variations = useMemo(() => allVariations.filter((x) => inTenant(x, activeTenantId)), [allVariations, activeTenantId]);
+  const documents = useMemo(() => allDocuments.filter((x) => inTenant(x, activeTenantId)), [allDocuments, activeTenantId]);
+  const auditLogs = useMemo(() => allAuditLogs.filter((x) => inTenant(x, activeTenantId)), [allAuditLogs, activeTenantId]);
+  const teamDirectory = useMemo(() => allTeamDirectory.filter((x) => inTenant(x, activeTenantId)), [allTeamDirectory, activeTenantId]);
 
   const [browserOnline, setBrowserOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -247,6 +269,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     testConnection();
+    laragonMysqlService.checkHealth().then((status) => {
+      window.dispatchEvent(new CustomEvent('nxir360-mysql-status', { detail: status }));
+    });
     const onOnline = () => setBrowserOnline(true);
     const onOffline = () => setBrowserOnline(false);
     window.addEventListener('online', onOnline);
@@ -277,6 +302,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!snap.exists()) {
           const newProfile: UserProfile = {
             uid: user.uid,
+            tenantId: GOV_TENANT_ID,
             name: user.displayName || user.email?.split('@')[0] || 'NXIR360 User',
             email: user.email || '',
             role: isBootstrap ? 'Administrator' : 'Site Engineer',
@@ -289,6 +315,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await setDoc(userRef, newProfile);
           await setDoc(doc(db, 'teamDirectory', user.uid), {
             uid: newProfile.uid,
+            tenantId: GOV_TENANT_ID,
             name: newProfile.name,
             role: newProfile.role,
             organisation: newProfile.organisation,
@@ -299,12 +326,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setProfile(newProfile);
         } else {
           const existing = snap.data() as UserProfile;
+          const userTenant = existing.tenantId || GOV_TENANT_ID;
           if (isBootstrap && existing.role !== 'Administrator') {
-            await updateDoc(userRef, { role: 'Administrator', updatedAt: nowIso });
+            await updateDoc(userRef, { role: 'Administrator', tenantId: userTenant, updatedAt: nowIso });
             await setDoc(
               doc(db, 'teamDirectory', user.uid),
               {
                 uid: existing.uid,
+                tenantId: userTenant,
                 name: existing.name,
                 role: 'Administrator',
                 organisation: existing.organisation || 'NXIR360 Infrastructure Ltd',
@@ -314,9 +343,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               },
               { merge: true }
             );
-            setProfile({ ...existing, role: 'Administrator' });
+            setProfile({ ...existing, role: 'Administrator', tenantId: userTenant });
           } else {
-            setProfile(existing);
+            if (existing.role !== 'Administrator') {
+              setActiveTenantId(userTenant);
+            }
+            setProfile({ ...existing, tenantId: userTenant });
           }
         }
       } catch (err) {
@@ -338,7 +370,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLoadingData(true);
     setDataError(null);
     try {
+      const isAdminAccount = profile.role === 'Administrator';
+      const scopeTenant = profile.tenantId || GOV_TENANT_ID;
+      const scopedQ = (colName: string, maxRows: number) =>
+        isAdminAccount
+          ? query(collection(db, colName), limit(maxRows))
+          : query(collection(db, colName), where('tenantId', '==', scopeTenant), limit(maxRows));
+
       const [
+        tenantSnap,
         projSnap,
         siteSnap,
         actSnap,
@@ -355,22 +395,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         dirSnap,
         setSnap,
       ] = await Promise.all([
-        getDocs(query(collection(db, 'projects'), where('status', 'in', ['Planning', 'Active', 'At Risk', 'Delayed', 'Completed', 'Suspended']), limit(100))),
-        getDocs(query(collection(db, 'sites'), where('siteStatus', 'in', ['Active', 'Mobilising', 'Suspended', 'Completed']), limit(200))),
-        getDocs(query(collection(db, 'activities'), limit(300))),
-        getDocs(query(collection(db, 'fieldReports'), limit(200))),
-        getDocs(query(collection(db, 'evidence'), limit(150))),
-        getDocs(query(collection(db, 'risks'), limit(200))),
-        getDocs(query(collection(db, 'issues'), limit(200))),
-        getDocs(query(collection(db, 'inspections'), limit(150))),
-        getDocs(query(collection(db, 'instructions'), limit(150))),
-        getDocs(query(collection(db, 'paymentCertificates'), limit(150))),
-        getDocs(query(collection(db, 'variations'), limit(150))),
-        getDocs(query(collection(db, 'documents'), limit(150))),
-        getDocs(query(collection(db, 'auditLogs'), limit(150))),
-        getDocs(query(collection(db, 'teamDirectory'), where('accountStatus', 'in', ['Active', 'Suspended', 'Pending']), limit(100))),
+        getDocs(query(collection(db, 'tenants'), limit(20))).catch(() => null),
+        getDocs(scopedQ('projects', 200)),
+        getDocs(scopedQ('sites', 300)),
+        getDocs(scopedQ('activities', 400)),
+        getDocs(scopedQ('fieldReports', 300)),
+        getDocs(scopedQ('evidence', 200)),
+        getDocs(scopedQ('risks', 250)),
+        getDocs(scopedQ('issues', 250)),
+        getDocs(scopedQ('inspections', 200)),
+        getDocs(scopedQ('instructions', 200)),
+        getDocs(scopedQ('paymentCertificates', 200)),
+        getDocs(scopedQ('variations', 200)),
+        getDocs(scopedQ('documents', 200)),
+        getDocs(scopedQ('auditLogs', 200)),
+        getDocs(scopedQ('teamDirectory', 150)),
         getDoc(doc(db, 'settings', 'global')),
       ]);
+
+      if (tenantSnap && !tenantSnap.empty) {
+        registerTenants(tenantSnap.docs.map((d) => d.data() as Tenant));
+      }
 
       setProjects(projSnap.docs.map((d) => ({ ...(d.data() as Omit<Project, 'id'>), id: d.id })));
       setSites(siteSnap.docs.map((d) => ({ ...(d.data() as Omit<Site, 'id'>), id: d.id })));
@@ -398,7 +443,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSettings({ ...DEFAULT_SETTINGS, ...(setSnap.data() as Partial<SystemSettings>) });
       }
 
-      if (profile.role === 'Administrator') {
+      if (isAdminAccount) {
         try {
           const usersSnap = await getDocs(query(collection(db, 'users'), limit(100)));
           setUsersAdminList(usersSnap.docs.map((d) => d.data() as UserProfile));
@@ -416,7 +461,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoadingData(false);
     }
-  }, [firebaseUser, profile, isOnline]);
+  }, [firebaseUser, profile, isOnline, registerTenants]);
 
   useEffect(() => {
     if (authReady && firebaseUser && profile) {
@@ -468,6 +513,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const logId = makeId('log');
       const entry: AuditLog = {
         id: logId,
+        tenantId: activeTenantId,
         userId: firebaseUser.uid,
         userName: profile.name,
         action,
@@ -479,12 +525,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       try {
         await setDoc(doc(db, 'auditLogs', logId), entry);
-        setAuditLogs((prev) => [entry, ...prev].slice(0, 200));
+        setAuditLogs((prev) => [entry, ...prev].slice(0, 250));
+        void laragonMysqlService.logAuditEvent(activeTenantId, {
+          actorEmail: profile.email,
+          actorRole: profile.role,
+          action,
+          entityType: recordType,
+          entityId: recordId,
+          details: { previousValue: entry.previousValue, newValue: entry.newValue, userName: profile.name },
+        });
       } catch (err) {
         console.warn('Audit log write skipped:', err);
       }
     },
-    [firebaseUser, profile]
+    [firebaseUser, profile, activeTenantId]
   );
 
   const signInWithGoogle = useCallback(async () => {
@@ -548,6 +602,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const batch = writeBatch(db);
       if (profile.role === 'Administrator') {
+        for (const t of bundle.tenants) batch.set(doc(db, 'tenants', t.id), t);
         for (const td of bundle.teamDirectory) batch.set(doc(db, 'teamDirectory', td.uid), td);
       }
       for (const p of bundle.projects) batch.set(doc(db, 'projects', p.id), p);
@@ -572,12 +627,67 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
       }
       await batch.commit();
-      notify('success', 'Demonstration Nigerian infrastructure portfolio loaded.');
+      registerTenants(bundle.tenants);
+
+      // Non-blocking mirror into Laragon MySQL bridge / fallback ledger
+      void (async () => {
+        for (const t of bundle.tenants) {
+          await laragonMysqlService.syncTenant({ id: t.id, name: t.name, sectorType: t.sectorType, code: t.code });
+        }
+        for (const p of bundle.projects) {
+          await laragonMysqlService.syncProject(p.tenantId || GOV_TENANT_ID, {
+            id: p.id,
+            title: p.name,
+            referenceNo: p.code,
+            state: p.state,
+            lga: p.lga,
+            status: p.status,
+            contractValue: p.contractValue,
+          });
+        }
+        for (const r of bundle.fieldReports.filter((x) => x.submissionStatus !== 'Draft')) {
+          await laragonMysqlService.syncFieldReport(r.tenantId || GOV_TENANT_ID, {
+            id: r.id,
+            clientRequestId: r.clientRequestId || r.id,
+            projectId: r.projectId,
+            siteId: r.siteId,
+            submittedBy: r.reporterName,
+            role: 'Site Engineer',
+            weather: r.weather,
+            latitude: r.gpsLat ?? undefined,
+            longitude: r.gpsLng ?? undefined,
+            reviewStatus: r.submissionStatus === 'Verified' ? 'Verified' : r.submissionStatus === 'Rejected' ? 'Rejected' : 'Pending',
+            submittedAt: r.submittedAt || r.createdAt,
+          });
+        }
+        for (const pc of bundle.paymentCertificates) {
+          await laragonMysqlService.syncCommercialRecord(pc.tenantId || GOV_TENANT_ID, {
+            id: pc.id,
+            projectId: pc.projectId,
+            recordType: 'IPC',
+            referenceCode: pc.certificateNumber,
+            amount: pc.amount,
+            status: pc.paymentStatus,
+          });
+        }
+        for (const v of bundle.variations) {
+          await laragonMysqlService.syncCommercialRecord(v.tenantId || GOV_TENANT_ID, {
+            id: v.id,
+            projectId: v.projectId,
+            recordType: 'VARIATION',
+            referenceCode: v.referenceNumber,
+            amount: v.amount,
+            status: v.approvalStatus,
+          });
+        }
+      })();
+
+      notify('success', 'Multi-tenant Government & Private demonstration portfolios loaded.');
       await refreshAllData();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'demo-seed');
     }
-  }, [firebaseUser, profile, settings, notify, refreshAllData]);
+  }, [firebaseUser, profile, settings, notify, refreshAllData, registerTenants]);
 
   // CRUD methods
   const createProject = useCallback(
@@ -588,6 +698,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const record: Project = {
         ...data,
         id,
+        tenantId: activeTenantId,
         ownerId: firebaseUser.uid,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -595,36 +706,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         await setDoc(doc(db, 'projects', id), record);
         setProjects((prev) => [record, ...prev]);
+        void laragonMysqlService.syncProject(activeTenantId, {
+          id: record.id,
+          title: record.name,
+          referenceNo: record.code,
+          state: record.state,
+          lga: record.lga,
+          status: record.status,
+          contractValue: record.contractValue,
+        });
         await addAuditLog('Created Project', 'Project', id, '', `${record.code} — ${record.name}`);
-        notify('success', `Project ${record.code} created.`);
+        notify('success', `Project ${record.code} created in ${activeTenant.shortName}.`);
         return id;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `projects/${id}`);
       }
     },
-    [firebaseUser, addAuditLog, notify]
+    [firebaseUser, activeTenantId, activeTenant.shortName, addAuditLog, notify]
   );
 
   const updateProject = useCallback(
     async (id: string, data: Partial<Project>) => {
-      const prev = projects.find((p) => p.id === id);
+      const prev = allProjects.find((p) => p.id === id);
       if (!prev) return;
-      const merged = { ...prev, ...data, id, ownerId: prev.ownerId, updatedAt: new Date().toISOString() };
+      const merged = {
+        ...prev,
+        ...data,
+        id,
+        tenantId: prev.tenantId || activeTenantId,
+        ownerId: prev.ownerId,
+        updatedAt: new Date().toISOString(),
+      };
       try {
         await setDoc(doc(db, 'projects', id), merged);
         setProjects((list) => list.map((p) => (p.id === id ? merged : p)));
+        void laragonMysqlService.syncProject(merged.tenantId || activeTenantId, {
+          id: merged.id,
+          title: merged.name,
+          referenceNo: merged.code,
+          state: merged.state,
+          lga: merged.lga,
+          status: merged.status,
+          contractValue: merged.contractValue,
+        });
         await addAuditLog('Updated Project', 'Project', id, prev.status, merged.status);
         notify('success', 'Project updated.');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `projects/${id}`);
       }
     },
-    [projects, addAuditLog, notify]
+    [allProjects, activeTenantId, addAuditLog, notify]
   );
 
   const deleteProject = useCallback(
     async (id: string) => {
-      const prev = projects.find((p) => p.id === id);
+      const prev = allProjects.find((p) => p.id === id);
       try {
         await deleteDoc(doc(db, 'projects', id));
         setProjects((list) => list.filter((p) => p.id !== id));
@@ -634,14 +770,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.DELETE, `projects/${id}`);
       }
     },
-    [projects, addAuditLog, notify]
+    [allProjects, addAuditLog, notify]
   );
 
   const createSite = useCallback(
     async (data: Omit<Site, 'id' | 'ownerId'>) => {
       if (!firebaseUser) throw new Error('Not signed in');
       const id = makeId('site');
-      const record: Site = { ...data, id, ownerId: firebaseUser.uid };
+      const record: Site = { ...data, id, tenantId: activeTenantId, ownerId: firebaseUser.uid };
       try {
         await setDoc(doc(db, 'sites', id), record);
         setSites((prev) => [...prev, record]);
@@ -652,14 +788,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `sites/${id}`);
       }
     },
-    [firebaseUser, addAuditLog, notify]
+    [firebaseUser, activeTenantId, addAuditLog, notify]
   );
 
   const createActivity = useCallback(
     async (data: Omit<Activity, 'id' | 'ownerId'>) => {
       if (!firebaseUser) throw new Error('Not signed in');
       const id = makeId('act');
-      const record: Activity = { ...data, id, ownerId: firebaseUser.uid };
+      const record: Activity = { ...data, id, tenantId: activeTenantId, ownerId: firebaseUser.uid };
       try {
         await setDoc(doc(db, 'activities', id), record);
         setActivities((prev) => [...prev, record]);
@@ -670,7 +806,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `activities/${id}`);
       }
     },
-    [firebaseUser, addAuditLog, notify]
+    [firebaseUser, activeTenantId, addAuditLog, notify]
   );
 
   const updateActivity = useCallback(
@@ -711,6 +847,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const dupSnap = await getDocs(
           query(
             collection(db, 'fieldReports'),
+            where('tenantId', '==', activeTenantId),
             where('clientRequestId', '==', reportData.clientRequestId),
             limit(1)
           )
@@ -725,6 +862,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const record: FieldReport = {
         ...reportData,
         id,
+        tenantId: activeTenantId,
         reporterUid: firebaseUser.uid,
         reporterName: reportData.reporterName || profile.name,
         createdAt: reportData.createdAt || nowIso,
@@ -748,6 +886,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               list.map((s) => (s.id === site.id ? { ...s, lastReportDate: record.reportDate } : s))
             );
           }
+          void laragonMysqlService.syncFieldReport(activeTenantId, {
+            id: record.id,
+            clientRequestId: record.clientRequestId || record.id,
+            projectId: record.projectId,
+            siteId: record.siteId,
+            submittedBy: record.reporterName,
+            role: profile.role,
+            weather: record.weather,
+            latitude: record.gpsLat ?? undefined,
+            longitude: record.gpsLng ?? undefined,
+            reviewStatus: record.submissionStatus === 'Verified' ? 'Verified' : 'Pending',
+            submittedAt: record.submittedAt || record.createdAt,
+          });
         }
         // Create linked Evidence records
         const newEvidence: Evidence[] = [];
@@ -755,6 +906,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const evId = makeId('ev');
           const ev: Evidence = {
             id: evId,
+            tenantId: activeTenantId,
             projectId: record.projectId,
             siteId: record.siteId,
             reportId: id,
@@ -811,7 +963,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `fieldReports/${id}`);
       }
     },
-    [firebaseUser, profile, fieldReports, sites, activities, addAuditLog]
+    [firebaseUser, profile, activeTenantId, fieldReports, sites, activities, addAuditLog]
   );
 
   const reviewFieldReport = useCallback(
@@ -838,6 +990,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         await setDoc(doc(db, 'fieldReports', reportId), updated);
         setFieldReports((list) => list.map((r) => (r.id === reportId ? updated : r)));
+
+        void laragonMysqlService.syncFieldReport(updated.tenantId || activeTenantId, {
+          id: updated.id,
+          clientRequestId: updated.clientRequestId || updated.id,
+          projectId: updated.projectId,
+          siteId: updated.siteId,
+          submittedBy: updated.reporterName,
+          role: profile.role,
+          weather: updated.weather,
+          latitude: updated.gpsLat ?? undefined,
+          longitude: updated.gpsLng ?? undefined,
+          reviewStatus:
+            status === 'Verified'
+              ? 'Verified'
+              : status === 'Rejected'
+              ? 'Rejected'
+              : status === 'Requires clarification'
+              ? 'Clarification'
+              : 'Pending',
+          submittedAt: updated.submittedAt || updated.createdAt,
+        });
 
         // Sync linked activity verification status when report verified/rejected
         const targetActId = linkedActivityId ?? prev.linkedActivityId;
@@ -868,7 +1041,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `fieldReports/${reportId}`);
       }
     },
-    [firebaseUser, profile, fieldReports, activities, addAuditLog, notify]
+    [firebaseUser, profile, activeTenantId, fieldReports, activities, addAuditLog, notify]
   );
 
   const updateEvidenceReview = useCallback(
@@ -898,7 +1071,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (item: Omit<Evidence, 'id'>) => {
       if (!firebaseUser) throw new Error('Not signed in');
       const id = makeId('ev');
-      const record: Evidence = { ...item, id, uploaderUid: firebaseUser.uid };
+      const record: Evidence = { ...item, id, tenantId: activeTenantId, uploaderUid: firebaseUser.uid };
       try {
         await setDoc(doc(db, 'evidence', id), record);
         setEvidence((prev) => [record, ...prev]);
@@ -909,13 +1082,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `evidence/${id}`);
       }
     },
-    [firebaseUser, addAuditLog, notify]
+    [firebaseUser, activeTenantId, addAuditLog, notify]
   );
 
   const createRisk = useCallback(
     async (data: Omit<Risk, 'id'>) => {
       const id = makeId('risk');
-      const record: Risk = { ...data, id, score: data.probability * data.impact };
+      const record: Risk = { ...data, id, tenantId: activeTenantId, score: data.probability * data.impact };
       try {
         await setDoc(doc(db, 'risks', id), record);
         setRisks((prev) => [record, ...prev]);
@@ -926,12 +1099,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `risks/${id}`);
       }
     },
-    [addAuditLog, notify]
+    [activeTenantId, addAuditLog, notify]
   );
 
   const updateRisk = useCallback(
     async (id: string, data: Partial<Risk>) => {
-      const prev = risks.find((r) => r.id === id);
+      const prev = allRisks.find((r) => r.id === id);
       if (!prev) return;
       const prob = data.probability ?? prev.probability;
       const imp = data.impact ?? prev.impact;
@@ -945,13 +1118,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `risks/${id}`);
       }
     },
-    [risks, addAuditLog, notify]
+    [allRisks, addAuditLog, notify]
   );
 
   const createIssue = useCallback(
     async (data: Omit<Issue, 'id'>) => {
       const id = makeId('iss');
-      const record: Issue = { ...data, id };
+      const record: Issue = { ...data, id, tenantId: activeTenantId };
       try {
         await setDoc(doc(db, 'issues', id), record);
         setIssues((prev) => [record, ...prev]);
@@ -962,12 +1135,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `issues/${id}`);
       }
     },
-    [addAuditLog, notify]
+    [activeTenantId, addAuditLog, notify]
   );
 
   const updateIssue = useCallback(
     async (id: string, data: Partial<Issue>) => {
-      const prev = issues.find((i) => i.id === id);
+      const prev = allIssues.find((i) => i.id === id);
       if (!prev) return;
       const merged: Issue = { ...prev, ...data, id, projectId: prev.projectId };
       try {
@@ -979,13 +1152,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `issues/${id}`);
       }
     },
-    [issues, addAuditLog, notify]
+    [allIssues, addAuditLog, notify]
   );
 
   const createInspection = useCallback(
     async (data: Omit<Inspection, 'id'>) => {
       const id = makeId('insp');
-      const record: Inspection = { ...data, id };
+      const record: Inspection = { ...data, id, tenantId: activeTenantId };
       try {
         await setDoc(doc(db, 'inspections', id), record);
         setInspections((prev) => [record, ...prev]);
@@ -996,12 +1169,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `inspections/${id}`);
       }
     },
-    [addAuditLog, notify]
+    [activeTenantId, addAuditLog, notify]
   );
 
   const updateInspection = useCallback(
     async (id: string, data: Partial<Inspection>) => {
-      const prev = inspections.find((i) => i.id === id);
+      const prev = allInspections.find((i) => i.id === id);
       if (!prev) return;
       const merged: Inspection = { ...prev, ...data, id, projectId: prev.projectId };
       try {
@@ -1013,84 +1186,108 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `inspections/${id}`);
       }
     },
-    [inspections, addAuditLog, notify]
+    [allInspections, addAuditLog, notify]
   );
 
   const createInstruction = useCallback(
     async (data: Omit<ConsultantInstruction, 'id'>) => {
       const id = makeId('ci');
-      const record: ConsultantInstruction = { ...data, id };
+      const record: ConsultantInstruction = { ...data, id, tenantId: activeTenantId };
       try {
         await setDoc(doc(db, 'instructions', id), record);
         setInstructions((prev) => [record, ...prev]);
-        await addAuditLog('Issued Consultant Instruction', 'Instruction', id, '', record.instructionNumber);
+        await addAuditLog('Issued Instruction', 'Instruction', id, '', record.instructionNumber);
         notify('success', `Instruction ${record.instructionNumber} issued.`);
         return id;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `instructions/${id}`);
       }
     },
-    [addAuditLog, notify]
+    [activeTenantId, addAuditLog, notify]
   );
 
   const updateInstruction = useCallback(
     async (id: string, data: Partial<ConsultantInstruction>) => {
-      const prev = instructions.find((i) => i.id === id);
+      const prev = allInstructions.find((i) => i.id === id);
       if (!prev) return;
       const merged: ConsultantInstruction = { ...prev, ...data, id, projectId: prev.projectId };
       try {
         await setDoc(doc(db, 'instructions', id), merged);
         setInstructions((list) => list.map((i) => (i.id === id ? merged : i)));
         await addAuditLog('Updated Instruction', 'Instruction', id, prev.status, merged.status);
-        notify('success', 'Consultant instruction updated.');
+        notify('success', 'Instruction updated.');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `instructions/${id}`);
       }
     },
-    [instructions, addAuditLog, notify]
+    [allInstructions, addAuditLog, notify]
   );
 
   const createPayment = useCallback(
     async (data: Omit<PaymentCertificate, 'id'>) => {
       const id = makeId('pc');
-      const record: PaymentCertificate = { ...data, id };
+      const record: PaymentCertificate = { ...data, id, tenantId: activeTenantId };
       try {
         await setDoc(doc(db, 'paymentCertificates', id), record);
         setPayments((prev) => [record, ...prev]);
-        await addAuditLog('Added Payment Certificate', 'PaymentCertificate', id, '', record.certificateNumber);
-        notify('success', `Certificate ${record.certificateNumber} recorded.`);
+        void laragonMysqlService.syncCommercialRecord(activeTenantId, {
+          id: record.id,
+          projectId: record.projectId,
+          recordType: 'IPC',
+          referenceCode: record.certificateNumber,
+          amount: record.amount,
+          status: record.paymentStatus,
+        });
+        await addAuditLog('Added Payment Entry', 'PaymentCertificate', id, '', record.certificateNumber);
+        notify('success', `Entry ${record.certificateNumber} recorded.`);
         return id;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `paymentCertificates/${id}`);
       }
     },
-    [addAuditLog, notify]
+    [activeTenantId, addAuditLog, notify]
   );
 
   const updatePayment = useCallback(
     async (id: string, data: Partial<PaymentCertificate>) => {
-      const prev = payments.find((p) => p.id === id);
+      const prev = allPayments.find((p) => p.id === id);
       if (!prev) return;
       const merged: PaymentCertificate = { ...prev, ...data, id, projectId: prev.projectId };
       try {
         await setDoc(doc(db, 'paymentCertificates', id), merged);
         setPayments((list) => list.map((p) => (p.id === id ? merged : p)));
-        await addAuditLog('Updated Payment Certificate', 'PaymentCertificate', id, prev.paymentStatus, merged.paymentStatus);
-        notify('success', 'Payment certificate updated.');
+        void laragonMysqlService.syncCommercialRecord(merged.tenantId || activeTenantId, {
+          id: merged.id,
+          projectId: merged.projectId,
+          recordType: 'IPC',
+          referenceCode: merged.certificateNumber,
+          amount: merged.amount,
+          status: merged.paymentStatus,
+        });
+        await addAuditLog('Updated Payment Entry', 'PaymentCertificate', id, prev.paymentStatus, merged.paymentStatus);
+        notify('success', 'Payment entry updated.');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `paymentCertificates/${id}`);
       }
     },
-    [payments, addAuditLog, notify]
+    [allPayments, activeTenantId, addAuditLog, notify]
   );
 
   const createVariation = useCallback(
     async (data: Omit<Variation, 'id'>) => {
       const id = makeId('var');
-      const record: Variation = { ...data, id };
+      const record: Variation = { ...data, id, tenantId: activeTenantId };
       try {
         await setDoc(doc(db, 'variations', id), record);
         setVariations((prev) => [record, ...prev]);
+        void laragonMysqlService.syncCommercialRecord(activeTenantId, {
+          id: record.id,
+          projectId: record.projectId,
+          recordType: 'VARIATION',
+          referenceCode: record.referenceNumber,
+          amount: record.amount,
+          status: record.approvalStatus,
+        });
         await addAuditLog('Added Variation', 'Variation', id, '', record.referenceNumber);
         notify('success', `Variation ${record.referenceNumber} logged.`);
         return id;
@@ -1098,30 +1295,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `variations/${id}`);
       }
     },
-    [addAuditLog, notify]
+    [activeTenantId, addAuditLog, notify]
   );
 
   const updateVariation = useCallback(
     async (id: string, data: Partial<Variation>) => {
-      const prev = variations.find((v) => v.id === id);
+      const prev = allVariations.find((v) => v.id === id);
       if (!prev) return;
       const merged: Variation = { ...prev, ...data, id, projectId: prev.projectId };
       try {
         await setDoc(doc(db, 'variations', id), merged);
         setVariations((list) => list.map((v) => (v.id === id ? merged : v)));
+        void laragonMysqlService.syncCommercialRecord(merged.tenantId || activeTenantId, {
+          id: merged.id,
+          projectId: merged.projectId,
+          recordType: 'VARIATION',
+          referenceCode: merged.referenceNumber,
+          amount: merged.amount,
+          status: merged.approvalStatus,
+        });
         await addAuditLog('Updated Variation', 'Variation', id, prev.approvalStatus, merged.approvalStatus);
         notify('success', 'Variation updated.');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `variations/${id}`);
       }
     },
-    [variations, addAuditLog, notify]
+    [allVariations, activeTenantId, addAuditLog, notify]
   );
 
   const createDocument = useCallback(
     async (data: Omit<ProjectDocument, 'id'>) => {
       const id = makeId('doc');
-      const record: ProjectDocument = { ...data, id };
+      const record: ProjectDocument = { ...data, id, tenantId: activeTenantId };
       try {
         await setDoc(doc(db, 'documents', id), record);
         setDocuments((prev) => [record, ...prev]);
@@ -1132,13 +1337,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `documents/${id}`);
       }
     },
-    [addAuditLog, notify]
+    [activeTenantId, addAuditLog, notify]
   );
 
   const updateUserAdmin = useCallback(
     async (
       uid: string,
-      patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds'>>
+      patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds' | 'tenantId'>>
     ) => {
       const existing = usersAdminList.find((u) => u.uid === uid);
       if (!existing) return;
@@ -1148,6 +1353,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await setDoc(doc(db, 'users', uid), updated);
         await setDoc(doc(db, 'teamDirectory', uid), {
           uid: updated.uid,
+          tenantId: updated.tenantId || GOV_TENANT_ID,
           name: updated.name,
           role: updated.role,
           organisation: updated.organisation,
@@ -1162,6 +1368,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 d.uid === uid
                   ? {
                       uid: updated.uid,
+                      tenantId: updated.tenantId || GOV_TENANT_ID,
                       name: updated.name,
                       role: updated.role,
                       organisation: updated.organisation,

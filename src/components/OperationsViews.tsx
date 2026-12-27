@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, AlertTriangle, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useTenant } from '../context/TenantContext';
 import type { InspectionStatus, InstructionStatus, IssuePriority, WorkItemStatus } from '../types';
 import { isDatePast } from '../utils/calculations';
 import { Modal, PageHeader, StatusTag } from './ui/Primitives';
@@ -416,6 +417,7 @@ export function RisksIssuesView() {
 
 export function InspectionsView() {
   const { projects, sites, inspections, profile, canReviewReports, createInspection, updateInspection } = useApp();
+  const { terms } = useTenant();
   const [showNew, setShowNew] = useState(false);
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
@@ -451,8 +453,8 @@ export function InspectionsView() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Quality & Safety Inspections"
-        subtitle="Record consultant and engineering inspections with required corrective actions and due dates."
+        title={terms.inspectionTitle}
+        subtitle={`${terms.complianceLabel} · ${terms.inspectionSubtitle}`}
         actions={
           <button
             type="button"
@@ -590,6 +592,7 @@ export function InspectionsView() {
 
 export function InstructionsView() {
   const { projects, instructions, canReviewReports, createInstruction, updateInstruction } = useApp();
+  const { terms } = useTenant();
   const [showNew, setShowNew] = useState(false);
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
@@ -622,8 +625,8 @@ export function InstructionsView() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Consultant Instructions"
-        subtitle="Formal site instructions issued by supervising consultants with compliance tracking to closure."
+        title={terms.instructionTitle}
+        subtitle={terms.instructionSubtitle}
         actions={
           canReviewReports ? (
             <button
@@ -726,7 +729,7 @@ export function InstructionsView() {
         )}
       </div>
 
-      <Modal open={showNew} title="Issue Consultant Instruction" onClose={() => setShowNew(false)}>
+      <Modal open={showNew} title={`Issue ${terms.instructionTitle}`} onClose={() => setShowNew(false)}>
         <form
           onSubmit={async (e) => {
             e.preventDefault();

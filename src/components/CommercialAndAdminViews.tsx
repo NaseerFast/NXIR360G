@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Download, Printer, Save, Search } from 'lucide-react';
+import { Plus, Download, Printer, Save, Search, MapPin } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useTenant } from '../context/TenantContext';
+import { DatabaseBridgeSettings } from './DatabaseBridgeSettings';
+import { getCustomPmtilesUrl, setCustomPmtilesUrl } from '../config/mapConfig';
 import type {
   AccountStatus,
   PaymentApprovalStatus,
@@ -13,6 +16,7 @@ import { KpiCard, Modal, PageHeader, StatusTag } from './ui/Primitives';
 
 export function PaymentCertificatesView() {
   const { projects, payments, canManageFinance, createPayment, updatePayment } = useApp();
+  const { terms } = useTenant();
   const [showNew, setShowNew] = useState(false);
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
@@ -50,8 +54,8 @@ export function PaymentCertificatesView() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Payment Certificates"
-        subtitle="Manage interim payment certificates, approvals, and disbursement status across active contracts."
+        title={terms.paymentTitle}
+        subtitle={terms.paymentSubtitle}
         actions={
           canManageFinance ? (
             <button
@@ -59,7 +63,7 @@ export function PaymentCertificatesView() {
               onClick={() => setShowNew(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
             >
-              <Plus className="w-4 h-4" /> Add Certificate
+              <Plus className="w-4 h-4" /> Add {terms.paymentShort}
             </button>
           ) : undefined
         }
@@ -135,7 +139,7 @@ export function PaymentCertificatesView() {
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
             <tr>
-              <th className="py-3 px-4">Certificate #</th>
+              <th className="py-3 px-4">{terms.paymentNumberLabel}</th>
               <th className="py-3 px-3">Project</th>
               <th className="py-3 px-3 text-right">Amount</th>
               <th className="py-3 px-3">Submitted</th>
@@ -195,7 +199,7 @@ export function PaymentCertificatesView() {
         </table>
       </div>
 
-      <Modal open={showNew} title="Add Payment Certificate" onClose={() => setShowNew(false)}>
+      <Modal open={showNew} title={`Add ${terms.paymentTitle}`} onClose={() => setShowNew(false)}>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -218,7 +222,7 @@ export function PaymentCertificatesView() {
             {projects.map((p) => <option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}
           </select>
           <div className="grid grid-cols-2 gap-3">
-            <input required placeholder="IPC-XXX-001" value={form.certificateNumber} onChange={(e) => setForm({ ...form, certificateNumber: e.target.value })} className="h-10 px-3 text-sm border border-slate-300 rounded-lg font-mono" />
+            <input required placeholder={terms.paymentPlaceholder} value={form.certificateNumber} onChange={(e) => setForm({ ...form, certificateNumber: e.target.value })} className="h-10 px-3 text-sm border border-slate-300 rounded-lg font-mono" />
             <input type="number" min={0} required placeholder="Amount (NGN)" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="h-10 px-3 text-sm border border-slate-300 rounded-lg font-mono" />
           </div>
           <input type="date" value={form.submissionDate} onChange={(e) => setForm({ ...form, submissionDate: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" />
@@ -235,6 +239,7 @@ export function PaymentCertificatesView() {
 
 export function VariationsView() {
   const { projects, variations, canManageFinance, createVariation, updateVariation } = useApp();
+  const { terms } = useTenant();
   const [showNew, setShowNew] = useState(false);
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
@@ -268,8 +273,8 @@ export function VariationsView() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Contract Variations"
-        subtitle="Track scope changes and variation orders adjusting official contract sums."
+        title={terms.variationTitle}
+        subtitle={terms.variationSubtitle}
         actions={
           canManageFinance ? (
             <button
@@ -426,11 +431,12 @@ export function VariationsView() {
 
 export function ReportsView() {
   const { projects, fieldReports, issues, risks, projectMetricsMap } = useApp();
+  const { activeTenant, terms } = useTenant();
 
   const exportPortfolio = () => {
     exportToCsv(
-      'nxir360-portfolio-summary.csv',
-      ['Code', 'Project', 'MDA', 'State', 'LGA', 'Status', 'Physical %', 'Planned %', 'Variance %', 'Financial %', 'Health Score', 'Health Level', 'Adjusted Value (NGN)', 'Main Alert Reason'],
+      `nxir360-${activeTenant.code.toLowerCase()}-portfolio-summary.csv`,
+      [terms.codeLabel, 'Project', terms.clientLabel, terms.regionUnitLabel, terms.subRegionUnitLabel, 'Status', 'Physical %', 'Planned %', 'Variance %', 'Financial %', 'Health Score', 'Health Level', 'Adjusted Value (NGN)', 'Main Alert Reason'],
       projects.map((p) => {
         const m = projectMetricsMap[p.id];
         return [
@@ -546,13 +552,21 @@ export function ReportsView() {
 
       {/* Printable Preview Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto p-5">
-        <h3 className="text-sm font-semibold text-slate-900 mb-3">Executive Portfolio Snapshot</h3>
+        <div className="mb-4 pb-3 border-b border-slate-200">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            {activeTenant.name} · {terms.workspaceBadge}
+          </div>
+          <h3 className="text-base font-bold text-slate-900 mt-0.5">{terms.executiveReportTitle}</h3>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {terms.complianceLabel} · Generated {new Date().toISOString().slice(0, 10)}
+          </div>
+        </div>
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-300 text-slate-600 font-semibold">
             <tr>
-              <th className="py-2 pr-3">Code</th>
+              <th className="py-2 pr-3">{terms.codeLabel}</th>
               <th className="py-2 px-2">Project</th>
-              <th className="py-2 px-2">State</th>
+              <th className="py-2 px-2">{terms.regionUnitLabel}</th>
               <th className="py-2 px-2 text-right">Actual / Plan</th>
               <th className="py-2 px-2 text-right">Financial</th>
               <th className="py-2 px-2 text-right">Health</th>
@@ -738,9 +752,10 @@ export function UsersAdminView() {
 }
 
 export function SystemSettingsView() {
-  const { settings, projects, activities, sites, fieldReports, issues, risks, inspections, payments, variations, canAdmin, saveSettings } = useApp();
+  const { settings, projects, activities, sites, fieldReports, issues, risks, inspections, payments, variations, canAdmin, saveSettings, notify } = useApp();
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
+  const [pmtilesUrl, setPmtilesUrl] = useState(() => getCustomPmtilesUrl());
 
   useEffect(() => {
     setDraft(settings);
@@ -870,6 +885,46 @@ export function SystemSettingsView() {
             </div>
           ) : (
             <span className="text-xs text-slate-500">Only Administrators can modify thresholds.</span>
+          )}
+        </div>
+      </div>
+
+      {/* Hybrid Local PC MySQL Bridge Configuration */}
+      <DatabaseBridgeSettings canAdmin={canAdmin} />
+
+      {/* Offline / Regional Nigerian PMTiles Basemap Archive */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <div className="flex items-start gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+            <MapPin className="w-4 h-4 text-slate-700" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Self-Hosted Protomaps (.pmtiles) Basemap</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Optional offline or regional Nigeria vector tile archive URL. Default maps use free OpenFreeMap vector tiles with no API key required.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="url"
+            disabled={!canAdmin}
+            value={pmtilesUrl}
+            onChange={(e) => setPmtilesUrl(e.target.value)}
+            placeholder="https://tiles.example.org/nigeria.pmtiles"
+            className="flex-1 h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
+          />
+          {canAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setCustomPmtilesUrl(pmtilesUrl);
+                notify('success', pmtilesUrl.trim() ? 'Protomaps .pmtiles URL saved for GIS Map.' : 'Cleared custom PMTiles URL (using OpenFreeMap).');
+              }}
+              className="h-9 px-4 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              Save Map Archive
+            </button>
           )}
         </div>
       </div>

@@ -14,6 +14,7 @@ import {
 } from 'recharts';
 import { Filter, Database, ArrowUpRight, RotateCcw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useTenant } from '../context/TenantContext';
 import { formatNaira } from '../utils/calculations';
 import { EmptyState, KpiCard, PageHeader, ProgressBar, StatusTag } from './ui/Primitives';
 
@@ -45,6 +46,7 @@ export function ExecutiveDashboardView() {
     seedDemoPortfolio,
     navigate,
   } = useApp();
+  const { activeTenant, terms } = useTenant();
 
   const [stateFilter, setStateFilter] = useState('ALL');
   const [lgaFilter, setLgaFilter] = useState('ALL');
@@ -222,14 +224,14 @@ export function ExecutiveDashboardView() {
     return (
       <div className="space-y-6">
         <PageHeader
-          title="Executive Command Centre"
-          subtitle="Portfolio health, multi-state infrastructure monitoring, and field evidence verification."
+          title={terms.executiveTitle}
+          subtitle={`${activeTenant.name} · ${terms.sectorLabel} portfolio monitoring and field evidence verification.`}
         />
         <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-10 text-center space-y-4">
           <Database className="w-10 h-10 text-amber-700 mx-auto" />
           <h2 className="text-xl font-display font-bold text-slate-900">Your portfolio database is ready</h2>
           <p className="text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
-            Create your first live government construction project, or load the Nigerian infrastructure demonstration portfolio (6 projects across FCT Abuja, Rivers, Kano, Lagos, Kaduna, and Oyo with sites, weighted activities, GPS-tagged evidence, risks, inspections, and payment certificates).
+            Create your first project in <strong>{activeTenant.name}</strong>, or load the multi-tenant demonstration suite (6 Nigerian Government infrastructure projects + 3 Private real-estate developments with sites, weighted activities, GPS-tagged evidence, inspections, and commercial ledgers).
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             {canManageProjects && (
@@ -272,8 +274,8 @@ export function ExecutiveDashboardView() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Executive Command Centre"
-        subtitle={`Thresholds: Healthy ≥ ${settings.healthyMin} · Attention Required ${settings.attentionMin}–${settings.healthyMin - 1} · Intervention < ${settings.attentionMin}`}
+        title={terms.executiveTitle}
+        subtitle={`${activeTenant.name} · ${terms.complianceLabel} · Thresholds: Healthy ≥ ${settings.healthyMin} · Attention ${settings.attentionMin}–${settings.healthyMin - 1} · Intervention < ${settings.attentionMin}`}
         actions={
           <>
             <button
@@ -311,12 +313,12 @@ export function ExecutiveDashboardView() {
           </button>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-          <select value={stateFilter} onChange={(e) => { setStateFilter(e.target.value); setLgaFilter('ALL'); }} className="h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg" aria-label="Filter by state">
-            <option value="ALL">All States</option>
+          <select value={stateFilter} onChange={(e) => { setStateFilter(e.target.value); setLgaFilter('ALL'); }} className="h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg" aria-label={`Filter by ${terms.regionUnitLabel}`}>
+            <option value="ALL">{terms.stateLabelAll}</option>
             {states.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
-          <select value={lgaFilter} onChange={(e) => setLgaFilter(e.target.value)} className="h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg" aria-label="Filter by LGA">
-            <option value="ALL">All LGAs</option>
+          <select value={lgaFilter} onChange={(e) => setLgaFilter(e.target.value)} className="h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg" aria-label={`Filter by ${terms.subRegionUnitLabel}`}>
+            <option value="ALL">{terms.lgaLabelAll}</option>
             {lgas.map((l) => <option key={l} value={l}>{l}</option>)}
           </select>
           <select value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} className="h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg" aria-label="Filter by project">
@@ -383,7 +385,7 @@ export function ExecutiveDashboardView() {
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <h3 className="text-sm font-semibold text-slate-900 mb-3">Projects by State</h3>
+              <h3 className="text-sm font-semibold text-slate-900 mb-3">Projects by {terms.regionUnitLabel}</h3>
               <div className="h-56">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={byState} layout="vertical" margin={{ left: 10, right: 16 }}>

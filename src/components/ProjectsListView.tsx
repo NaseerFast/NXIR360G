@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Search, LayoutGrid, List, ArrowUpRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useTenant } from '../context/TenantContext';
 import type { ProjectStatus } from '../types';
 import { formatNaira } from '../utils/calculations';
 import { EmptyState, Modal, PageHeader, ProgressBar, StatusTag } from './ui/Primitives';
@@ -11,6 +12,7 @@ const NIGERIA_STATES = [
 
 export function ProjectsListView() {
   const { projects, projectMetricsMap, teamDirectory, canManageProjects, createProject, navigate, profile } = useApp();
+  const { activeTenant, terms } = useTenant();
 
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [search, setSearch] = useState('');
@@ -22,8 +24,8 @@ export function ProjectsListView() {
   const [form, setForm] = useState({
     name: '',
     code: '',
-    clientMda: 'Federal Ministry of Works',
-    projectType: 'Highway & Interchange',
+    clientMda: activeTenant.sectorType === 'PRIVATE' ? activeTenant.name : 'Federal Ministry of Works',
+    projectType: terms.projectTypes[0] || 'Highway & Interchange',
     contractValue: '',
     state: 'FCT Abuja',
     lga: '',
@@ -108,8 +110,8 @@ export function ProjectsListView() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Projects Portfolio"
-        subtitle={`${filtered.length} government construction projects tracked with weighted activity progress.`}
+        title={terms.portfolioTitle}
+        subtitle={`${filtered.length} ${terms.portfolioSubtitle}`}
         actions={
           canManageProjects ? (
             <button
@@ -133,12 +135,12 @@ export function ProjectsListView() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search code, project, MDA, LGA..."
+              placeholder={`Search ${terms.codeLabel.toLowerCase()}, project, ${terms.clientLabel.toLowerCase()}...`}
               className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-lg"
             />
           </div>
           <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} className="h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-lg">
-            <option value="ALL">All States</option>
+            <option value="ALL">{terms.stateLabelAll}</option>
             {states.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-lg">
@@ -186,8 +188,8 @@ export function ProjectsListView() {
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
                 <tr>
                   <th className="py-3 px-4">Project</th>
-                  <th className="py-3 px-3">Client / MDA</th>
-                  <th className="py-3 px-3">State / LGA</th>
+                  <th className="py-3 px-3">{terms.clientLabel}</th>
+                  <th className="py-3 px-3">{terms.regionLabel}</th>
                   <th className="py-3 px-3 text-right">Contract Value</th>
                   <th className="py-3 px-3 w-36">Progress</th>
                   <th className="py-3 px-3">Health Score</th>
@@ -273,7 +275,7 @@ export function ProjectsListView() {
         </div>
       )}
 
-      <Modal open={showCreate} title="Create New Project" subtitle="Add a government infrastructure contract to the portfolio" onClose={() => setShowCreate(false)} size="lg">
+      <Modal open={showCreate} title="Create New Project" subtitle={`Add a ${terms.sectorLabel.toLowerCase()} entry to ${activeTenant.name}`} onClose={() => setShowCreate(false)} size="lg">
         <form onSubmit={handleCreate} className="space-y-4">
           {formError && <div className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{formError}</div>}
           <div className="grid sm:grid-cols-2 gap-3">
@@ -282,17 +284,17 @@ export function ProjectsListView() {
               <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" placeholder="e.g., Enugu–Abakaliki Expressway Rehabilitation" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Project Code *</label>
-              <input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg font-mono" placeholder="FMW-EN-2026-02" />
+              <label className="block text-xs font-medium text-slate-700 mb-1">{terms.codeLabel} *</label>
+              <input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg font-mono" placeholder={terms.codePlaceholder} />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Client / Government MDA *</label>
-              <input value={form.clientMda} onChange={(e) => setForm({ ...form, clientMda: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-medium text-slate-700 mb-1">{terms.clientLabel} *</label>
+              <input value={form.clientMda} onChange={(e) => setForm({ ...form, clientMda: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" placeholder={terms.clientPlaceholder} />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Project Type</label>
               <select value={form.projectType} onChange={(e) => setForm({ ...form, projectType: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg">
-                {['Highway & Interchange', 'Bridge Infrastructure', 'Road & Drainage', 'Healthcare Facility', 'Education Facility', 'Water Supply', 'Public Building'].map((t) => (
+                {terms.projectTypes.map((t) => (
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
@@ -302,14 +304,14 @@ export function ProjectsListView() {
               <input type="number" min={0} value={form.contractValue} onChange={(e) => setForm({ ...form, contractValue: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg font-mono" placeholder="4500000000" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">State *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">{terms.regionUnitLabel} *</label>
               <select value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg">
                 {NIGERIA_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">LGA *</label>
-              <input value={form.lga} onChange={(e) => setForm({ ...form, lga: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" placeholder="e.g., Bwari" />
+              <label className="block text-xs font-medium text-slate-700 mb-1">{terms.subRegionUnitLabel} *</label>
+              <input value={form.lga} onChange={(e) => setForm({ ...form, lga: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" placeholder="e.g., Bwari / Victoria Island" />
             </div>
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-700 mb-1">Location Description</label>

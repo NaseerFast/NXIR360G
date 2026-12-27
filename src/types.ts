@@ -8,6 +8,20 @@ export type UserRole =
 
 export type AccountStatus = 'Active' | 'Suspended' | 'Pending';
 
+export type TenantSector = 'GOVERNMENT' | 'PRIVATE';
+
+export interface Tenant {
+  id: string;
+  name: string;
+  shortName: string;
+  code: string;
+  sectorType: TenantSector;
+  description: string;
+  defaultMapCenter: { longitude: number; latitude: number; zoom: number };
+  isDemo?: boolean;
+  createdAt?: string;
+}
+
 export type ProjectStatus =
   | 'Planning'
   | 'Active'
@@ -89,6 +103,7 @@ export interface UserProfile {
   email: string;
   role: UserRole;
   organisation: string;
+  tenantId?: string;
   accountStatus: AccountStatus;
   assignedProjectIds: string[];
   createdAt?: string;
@@ -100,6 +115,7 @@ export interface TeamDirectoryEntry {
   name: string;
   role: UserRole;
   organisation: string;
+  tenantId?: string;
   accountStatus: AccountStatus;
   assignedProjectIds: string[];
   updatedAt?: string;
@@ -128,6 +144,7 @@ export interface SystemSettings {
 
 export interface Project {
   id: string;
+  tenantId?: string;
   name: string;
   code: string;
   clientMda: string;
@@ -151,6 +168,7 @@ export interface Project {
 
 export interface Site {
   id: string;
+  tenantId?: string;
   projectId: string;
   name: string;
   address: string;
@@ -166,6 +184,7 @@ export interface Site {
 
 export interface Activity {
   id: string;
+  tenantId?: string;
   projectId: string;
   siteId: string;
   milestoneName: string;
@@ -191,6 +210,7 @@ export interface ActivityProgressUpdate {
 
 export interface FieldReport {
   id: string;
+  tenantId?: string;
   projectId: string;
   siteId: string;
   projectName: string;
@@ -252,6 +272,7 @@ export interface OfflineQueueItem {
 
 export interface Evidence {
   id: string;
+  tenantId?: string;
   projectId: string;
   siteId: string;
   reportId: string;
@@ -274,6 +295,7 @@ export interface Evidence {
 
 export interface Risk {
   id: string;
+  tenantId?: string;
   projectId: string;
   siteId: string;
   category: string;
@@ -293,6 +315,7 @@ export interface Risk {
 
 export interface Issue {
   id: string;
+  tenantId?: string;
   projectId: string;
   siteId: string;
   description: string;
@@ -310,6 +333,7 @@ export interface Issue {
 
 export interface Inspection {
   id: string;
+  tenantId?: string;
   projectId: string;
   siteId: string;
   inspectorName: string;
@@ -326,6 +350,7 @@ export interface Inspection {
 
 export interface ConsultantInstruction {
   id: string;
+  tenantId?: string;
   projectId: string;
   instructionNumber: string;
   instructionDate: string;
@@ -340,6 +365,7 @@ export interface ConsultantInstruction {
 
 export interface PaymentCertificate {
   id: string;
+  tenantId?: string;
   projectId: string;
   certificateNumber: string;
   amount: number;
@@ -353,6 +379,7 @@ export interface PaymentCertificate {
 
 export interface Variation {
   id: string;
+  tenantId?: string;
   projectId: string;
   referenceNumber: string;
   description: string;
@@ -365,6 +392,7 @@ export interface Variation {
 
 export interface ProjectDocument {
   id: string;
+  tenantId?: string;
   projectId: string;
   title: string;
   category: string;
@@ -379,6 +407,7 @@ export interface ProjectDocument {
 
 export interface AuditLog {
   id: string;
+  tenantId?: string;
   userId: string;
   userName: string;
   action: string;

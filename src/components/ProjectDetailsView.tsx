@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Plus, Camera, Trash2, ExternalLink, Edit3, MapPin } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useTenant } from '../context/TenantContext';
 import type { SiteStatus, ActivityVerificationStatus, ProjectStatus } from '../types';
 import { formatNaira, isDatePast } from '../utils/calculations';
 import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader, ProgressBar, SafeImage, StatusTag } from './ui/Primitives';
@@ -53,6 +54,7 @@ export function ProjectDetailsView() {
     deleteProject,
     navigate,
   } = useApp();
+  const { terms } = useTenant();
 
   const [tab, setTab] = useState<ProjectTab>('Overview');
   const [activityFilterForEvidence, setActivityFilterForEvidence] = useState<string>('ALL');
@@ -209,20 +211,32 @@ export function ProjectDetailsView() {
 
       {/* 14-Tab Strip */}
       <div className="flex items-center gap-1 overflow-x-auto pb-1 border-b border-slate-200">
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={`px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-              tab === t
-                ? 'border-amber-700 text-slate-900 font-semibold'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t}
-          </button>
-        ))}
+        {TABS.map((t) => {
+          const displayLabel =
+            t === 'Consultant Instructions'
+              ? terms.instructionTitle
+              : t === 'Payments'
+              ? terms.paymentShort === 'IPC'
+                ? 'Payments (IPC)'
+                : 'Drawdowns'
+              : t === 'Inspections'
+              ? terms.complianceLabel
+              : t;
+          return (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={`px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                tab === t
+                  ? 'border-amber-700 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {displayLabel}
+            </button>
+          );
+        })}
       </div>
 
       {/* Tab Content */}
@@ -272,16 +286,16 @@ export function ProjectDetailsView() {
             </div>
 
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 text-xs">
-              <h3 className="text-sm font-semibold text-slate-900">Contract &amp; Location Metadata</h3>
+              <h3 className="text-sm font-semibold text-slate-900">{terms.codeLabel} &amp; Location Metadata</h3>
               <dl className="divide-y divide-slate-100">
                 {[
-                  ['Project Code', project.code],
-                  ['Client / MDA', project.clientMda],
+                  [terms.codeLabel, project.code],
+                  [terms.clientLabel, project.clientMda],
                   ['Project Type', project.projectType],
                   ['Original Contract', formatNaira(project.contractValue)],
                   ['Approved Variations', formatNaira(metrics.approvedVariations)],
                   ['Adjusted Value', formatNaira(metrics.adjustedContractValue)],
-                  ['State / LGA', `${project.state} / ${project.lga}`],
+                  [terms.regionLabel, `${project.state} / ${project.lga}`],
                   ['Location', project.location || '—'],
                   ['Coordinates', `${project.latitude}, ${project.longitude}`],
                   ['Start Date', project.startDate],
@@ -907,13 +921,13 @@ export function ProjectDetailsView() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Client / MDA</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">{terms.clientLabel}</label>
               <input value={editProjForm.clientMda} onChange={(e) => setEditProjForm({ ...editProjForm, clientMda: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Project Type</label>
               <select value={editProjForm.projectType} onChange={(e) => setEditProjForm({ ...editProjForm, projectType: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg">
-                {['Highway & Interchange', 'Bridge Infrastructure', 'Road & Drainage', 'Healthcare Facility', 'Education Facility', 'Water Supply', 'Public Building'].map((t) => (
+                {Array.from(new Set([...terms.projectTypes, editProjForm.projectType].filter(Boolean))).map((t) => (
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
@@ -921,11 +935,11 @@ export function ProjectDetailsView() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">State</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">{terms.regionUnitLabel}</label>
               <input value={editProjForm.state} onChange={(e) => setEditProjForm({ ...editProjForm, state: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">LGA</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">{terms.subRegionUnitLabel}</label>
               <input value={editProjForm.lga} onChange={(e) => setEditProjForm({ ...editProjForm, lga: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" />
             </div>
           </div>

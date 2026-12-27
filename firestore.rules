@@ -59,6 +59,29 @@ service cloud.firestore {
       return isAdmin() || (isVerified() && (myRole() == 'Finance' || myRole() == 'Project Manager'));
     }
 
+    function myTenantId() {
+      return hasProfile() && ('tenantId' in get(userDocPath(request.auth.uid)).data)
+        ? get(userDocPath(request.auth.uid)).data.tenantId
+        : 'tenant-gov-ng';
+    }
+
+    function canAccessTenant(tId) {
+      return isAdmin() || (isOrgMember() && tId == myTenantId());
+    }
+
+    function docTenantMatches() {
+      return isAdmin() || (isOrgMember() && (
+        ('tenantId' in resource.data && resource.data.tenantId == myTenantId()) ||
+        (!('tenantId' in resource.data) && myTenantId() == 'tenant-gov-ng')
+      ));
+    }
+
+    function incomingTenantMatches() {
+      return isAdmin() || (
+        'tenantId' in incoming() && incoming().tenantId == myTenantId()
+      );
+    }
+
     function isOrgMember() {
       return isBootstrappedAdmin() || (isVerified() && hasProfile() && get(userDocPath(request.auth.uid)).data.accountStatus == 'Active');
     }
@@ -92,13 +115,24 @@ service cloud.firestore {
 
     function isValidTeamDir(data) {
       return data.keys().hasAll(['uid', 'name', 'role', 'accountStatus'])
-        && data.keys().hasOnly(['uid', 'name', 'role', 'organisation', 'accountStatus', 'assignedProjectIds', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'tenantId', 'name', 'role', 'organisation', 'accountStatus', 'assignedProjectIds', 'updatedAt'])
         && isNonEmptyStr(data.uid, 128)
+        && isOptStr(data, 'tenantId', 64)
         && isNonEmptyStr(data.name, 160)
         && isValidRole(data.role)
         && data.accountStatus in ['Active', 'Suspended', 'Pending']
         && isOptStr(data, 'organisation', 160)
         && (!('assignedProjectIds' in data) || (data.assignedProjectIds is list && data.assignedProjectIds.size() <= 100));
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll(['id', 'name', 'sectorType'])
+        && isNonEmptyStr(data.id, 64)
+        && isNonEmptyStr(data.name, 160)
+        && data.sectorType in ['GOVERNMENT', 'PRIVATE']
+        && isOptStr(data, 'shortName', 40)
+        && isOptStr(data, 'code', 32)
+        && isOptStr(data, 'description', 400);
     }
 
     function isValidProject(data) {
@@ -321,10 +355,18 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Team Directory (non-PII)
+    // Tenants registry
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && isVerified();
+      allow list: if isVerified();
+      allow create, update: if isValidId(tenantId) && isAdmin() && isValidTenant(incoming()) && incoming().id == tenantId;
+      allow delete: if isValidId(tenantId) && isAdmin();
+    }
+
+    // Team Directory (non-PII, tenant-isolated for non-admins)
     match /teamDirectory/{userId} {
-      allow get: if isValidId(userId) && isVerified();
-      allow list: if isVerified() && resource.data.accountStatus in ['Active', 'Suspended', 'Pending'];
+      allow get: if isValidId(userId) && isVerified() && (isAdmin() || request.auth.uid == userId || docTenantMatches());
+      allow list: if isVerified() && (isAdmin() || (resource.data.accountStatus in ['Active', 'Suspended', 'Pending'] && resource.data.tenantId == myTenantId()));
       allow create: if isValidId(userId) && isVerified() && isValidTeamDir(incoming()) && (
         isAdmin() ||
         (request.auth.uid == userId && incoming().uid == userId && (isBootstrappedAdmin() || incoming().role == 'Site Engineer'))
@@ -344,130 +386,130 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Projects
+    // Projects (tenant-isolated)
     match /projects/{projectId} {
-      allow get: if isValidId(projectId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(projectId) && isManagerOrAdmin() && isValidProject(incoming());
-      allow update: if isValidId(projectId) && isManagerOrAdmin() && isValidProject(incoming()) && incoming().ownerId == existing().ownerId;
+      allow get: if isValidId(projectId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(projectId) && isManagerOrAdmin() && incomingTenantMatches() && isValidProject(incoming());
+      allow update: if isValidId(projectId) && isManagerOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidProject(incoming()) && incoming().ownerId == existing().ownerId;
       allow delete: if isValidId(projectId) && isAdmin();
     }
 
-    // Sites
+    // Sites (tenant-isolated)
     match /sites/{siteId} {
-      allow get: if isValidId(siteId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(siteId) && isManagerOrAdmin() && isValidSite(incoming());
-      allow update: if isValidId(siteId) && isValidSite(incoming()) && incoming().projectId == existing().projectId && (
+      allow get: if isValidId(siteId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(siteId) && isManagerOrAdmin() && incomingTenantMatches() && isValidSite(incoming());
+      allow update: if isValidId(siteId) && docTenantMatches() && incomingTenantMatches() && isValidSite(incoming()) && incoming().projectId == existing().projectId && (
         isManagerOrAdmin() ||
         (isOrgMember() && incoming().diff(existing()).affectedKeys().hasOnly(['lastReportDate', 'updatedAt']))
       );
-      allow delete: if isValidId(siteId) && isManagerOrAdmin();
+      allow delete: if isValidId(siteId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Weighted Activities
+    // Weighted Activities (tenant-isolated)
     match /activities/{activityId} {
-      allow get: if isValidId(activityId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(activityId) && isManagerOrAdmin() && isValidActivity(incoming());
-      allow update: if isValidId(activityId) && isValidActivity(incoming()) && incoming().projectId == existing().projectId && (
+      allow get: if isValidId(activityId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(activityId) && isManagerOrAdmin() && incomingTenantMatches() && isValidActivity(incoming());
+      allow update: if isValidId(activityId) && docTenantMatches() && incomingTenantMatches() && isValidActivity(incoming()) && incoming().projectId == existing().projectId && (
         isManagerOrAdmin() ||
         (isReviewer() && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'actualProgress', 'updatedAt'])) ||
         (isOrgMember() && incoming().diff(existing()).affectedKeys().hasOnly(['actualProgress', 'verificationStatus', 'updatedAt']) && incoming().verificationStatus == 'Pending Verification')
       );
-      allow delete: if isValidId(activityId) && isManagerOrAdmin();
+      allow delete: if isValidId(activityId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Field Reports
+    // Field Reports (tenant-isolated)
     match /fieldReports/{reportId} {
-      allow get: if isValidId(reportId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(reportId) && isOrgMember() && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
-      allow update: if isValidId(reportId) && isOrgMember() && isValidFieldReport(incoming()) && incoming().projectId == existing().projectId && incoming().reporterUid == existing().reporterUid && (
+      allow get: if isValidId(reportId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(reportId) && isOrgMember() && incomingTenantMatches() && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(reportId) && docTenantMatches() && incomingTenantMatches() && isValidFieldReport(incoming()) && incoming().projectId == existing().projectId && incoming().reporterUid == existing().reporterUid && (
         isAdmin() ||
         isReviewer() ||
         (existing().reporterUid == request.auth.uid && existing().submissionStatus in ['Draft', 'Pending sync', 'Requires clarification', 'Sync failed'])
       );
-      allow delete: if isValidId(reportId) && (isAdmin() || (isOrgMember() && existing().reporterUid == request.auth.uid && existing().submissionStatus == 'Draft'));
+      allow delete: if isValidId(reportId) && (isAdmin() || (docTenantMatches() && existing().reporterUid == request.auth.uid && existing().submissionStatus == 'Draft'));
     }
 
-    // Evidence
+    // Evidence (tenant-isolated)
     match /evidence/{evidenceId} {
-      allow get: if isValidId(evidenceId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(evidenceId) && isOrgMember() && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
-      allow update: if isValidId(evidenceId) && isReviewer() && isValidEvidence(incoming()) && incoming().projectId == existing().projectId && incoming().uploaderUid == existing().uploaderUid;
+      allow get: if isValidId(evidenceId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(evidenceId) && isOrgMember() && incomingTenantMatches() && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(evidenceId) && isReviewer() && docTenantMatches() && incomingTenantMatches() && isValidEvidence(incoming()) && incoming().projectId == existing().projectId && incoming().uploaderUid == existing().uploaderUid;
       allow delete: if isValidId(evidenceId) && isAdmin();
     }
 
-    // Risks
+    // Risks (tenant-isolated)
     match /risks/{riskId} {
-      allow get: if isValidId(riskId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(riskId) && isOrgMember() && isValidRisk(incoming());
-      allow update: if isValidId(riskId) && isOrgMember() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
-      allow delete: if isValidId(riskId) && isManagerOrAdmin();
+      allow get: if isValidId(riskId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(riskId) && isOrgMember() && incomingTenantMatches() && isValidRisk(incoming());
+      allow update: if isValidId(riskId) && docTenantMatches() && incomingTenantMatches() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(riskId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Issues
+    // Issues (tenant-isolated)
     match /issues/{issueId} {
-      allow get: if isValidId(issueId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(issueId) && isOrgMember() && isValidIssue(incoming());
-      allow update: if isValidId(issueId) && isOrgMember() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
-      allow delete: if isValidId(issueId) && isManagerOrAdmin();
+      allow get: if isValidId(issueId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(issueId) && isOrgMember() && incomingTenantMatches() && isValidIssue(incoming());
+      allow update: if isValidId(issueId) && docTenantMatches() && incomingTenantMatches() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(issueId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Inspections
+    // Inspections (tenant-isolated)
     match /inspections/{inspectionId} {
-      allow get: if isValidId(inspectionId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(inspectionId) && isOrgMember() && isValidInspection(incoming());
-      allow update: if isValidId(inspectionId) && isReviewer() && isValidInspection(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(inspectionId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(inspectionId) && isOrgMember() && incomingTenantMatches() && isValidInspection(incoming());
+      allow update: if isValidId(inspectionId) && isReviewer() && docTenantMatches() && incomingTenantMatches() && isValidInspection(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(inspectionId) && isAdmin();
     }
 
-    // Consultant Instructions
+    // Consultant / Architect Instructions (tenant-isolated)
     match /instructions/{instructionId} {
-      allow get: if isValidId(instructionId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(instructionId) && isReviewer() && isValidInstruction(incoming());
-      allow update: if isValidId(instructionId) && isOrgMember() && isValidInstruction(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(instructionId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(instructionId) && isReviewer() && incomingTenantMatches() && isValidInstruction(incoming());
+      allow update: if isValidId(instructionId) && docTenantMatches() && incomingTenantMatches() && isValidInstruction(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(instructionId) && isAdmin();
     }
 
-    // Payment Certificates
+    // Payment Certificates / Milestone Drawdowns (tenant-isolated)
     match /paymentCertificates/{certificateId} {
-      allow get: if isValidId(certificateId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(certificateId) && isFinanceOrAdmin() && isValidPayment(incoming());
-      allow update: if isValidId(certificateId) && isFinanceOrAdmin() && isValidPayment(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(certificateId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(certificateId) && isFinanceOrAdmin() && incomingTenantMatches() && isValidPayment(incoming());
+      allow update: if isValidId(certificateId) && isFinanceOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidPayment(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(certificateId) && isAdmin();
     }
 
-    // Variations
+    // Variations / Change Orders (tenant-isolated)
     match /variations/{variationId} {
-      allow get: if isValidId(variationId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(variationId) && isFinanceOrAdmin() && isValidVariation(incoming());
-      allow update: if isValidId(variationId) && isFinanceOrAdmin() && isValidVariation(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(variationId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(variationId) && isFinanceOrAdmin() && incomingTenantMatches() && isValidVariation(incoming());
+      allow update: if isValidId(variationId) && isFinanceOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidVariation(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(variationId) && isAdmin();
     }
 
-    // Project Documents
+    // Project Documents (tenant-isolated)
     match /documents/{docId} {
-      allow get: if isValidId(docId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(docId) && isOrgMember() && isValidDocument(incoming());
-      allow update: if isValidId(docId) && isManagerOrAdmin() && isValidDocument(incoming()) && incoming().projectId == existing().projectId;
-      allow delete: if isValidId(docId) && isManagerOrAdmin();
+      allow get: if isValidId(docId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(docId) && isOrgMember() && incomingTenantMatches() && isValidDocument(incoming());
+      allow update: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidDocument(incoming()) && incoming().projectId == existing().projectId;
+      allow delete: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Audit Logs (append-only)
+    // Audit Logs (append-only, tenant-isolated)
     match /auditLogs/{logId} {
-      allow get: if isValidId(logId) && isOrgMember();
-      allow list: if isOrgMember();
-      allow create: if isValidId(logId) && isVerified() && isValidAuditLog(incoming());
+      allow get: if isValidId(logId) && docTenantMatches();
+      allow list: if isAdmin() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(logId) && isVerified() && incomingTenantMatches() && isValidAuditLog(incoming());
       allow update, delete: if false;
     }
   }
