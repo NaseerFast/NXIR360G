@@ -69,7 +69,7 @@ const STORAGE_KEYS = {
 
 const DEFAULT_API_URL =
   import.meta.env.VITE_LARAGON_API_URL ||
-  'https://806c-105-117-23-125.ngrok-free.app/nxir360-api/api.php';
+  'https://806c-105-117-23-125.ngrok-free.app/api.php';
 
 function normalizeEndpointUrl(raw: string): string {
   const withoutQuery = raw.trim().split('?')[0].replace(/\/+$/, '');
