@@ -71,17 +71,14 @@ export const SATELLITE_HYBRID_STYLE: StyleSpecification = {
       maxzoom: 19,
       attribution: 'Roads © Esri',
     },
-    'carto-reference-labels': {
+    'esri-boundaries-places': {
       type: 'raster',
       tiles: [
-        'https://a.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}@2x.png',
-        'https://b.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}@2x.png',
-        'https://c.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}@2x.png',
-        'https://d.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}@2x.png',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
       ],
       tileSize: 256,
       maxzoom: 19,
-      attribution: 'Labels © CARTO © OpenStreetMap',
+      attribution: 'Labels © Esri — Boundaries & Places',
     },
   },
   layers: [
@@ -105,7 +102,7 @@ export const SATELLITE_HYBRID_STYLE: StyleSpecification = {
     {
       id: 'satellite-labels',
       type: 'raster',
-      source: 'carto-reference-labels',
+      source: 'esri-boundaries-places',
       minzoom: 3,
       maxzoom: 22,
       paint: {

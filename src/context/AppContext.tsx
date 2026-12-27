@@ -30,6 +30,7 @@ import type {
   OfflineQueueItem,
   PageRoute,
   PaymentCertificate,
+  PlatformRole,
   Project,
   ProjectDocument,
   ProjectMetrics,
@@ -56,6 +57,8 @@ import {
 import { makeId } from '../utils/imageUtils';
 import {
   canAccessRoute,
+  isPlatformStaffRole,
+  platformRoleHasPermission,
   roleHasPermission,
   type Permission,
 } from '../config/permissions';
@@ -99,7 +102,7 @@ interface AppContextValue {
   editingDraftLocalId: string | null;
   navigate: (route: PageRoute, opts?: { projectId?: string | null; siteId?: string | null; draftId?: string | null }) => void;
 
-  // Data
+  // Data (active tenant scoped)
   projects: Project[];
   sites: Site[];
   activities: Activity[];
@@ -115,6 +118,15 @@ interface AppContextValue {
   auditLogs: AuditLog[];
   teamDirectory: TeamDirectoryEntry[];
   usersAdminList: UserProfile[];
+  // Cross-tenant platform aggregates (for Master Admin & platform staff console)
+  allProjects: Project[];
+  allSites: Site[];
+  allFieldReports: FieldReport[];
+  allPayments: PaymentCertificate[];
+  allVariations: Variation[];
+  allTeamDirectory: TeamDirectoryEntry[];
+  allAuditLogs: AuditLog[];
+  allUsersAdminList: UserProfile[];
   settings: SystemSettings;
   projectMetricsMap: Record<string, ProjectMetrics>;
   hasDemoData: boolean;
@@ -180,10 +192,20 @@ interface AppContextValue {
   createVariation: (data: Omit<Variation, 'id'>) => Promise<string>;
   updateVariation: (id: string, data: Partial<Variation>) => Promise<void>;
   createDocument: (data: Omit<ProjectDocument, 'id'>) => Promise<string>;
-  updateUserAdmin: (uid: string, patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds' | 'tenantId'>>) => Promise<void>;
+  updateUserAdmin: (
+    uid: string,
+    patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds' | 'tenantId' | 'platformRole'>>
+  ) => Promise<void>;
+  updateUserPlatformRole: (uid: string, platformRole: PlatformRole) => Promise<void>;
+  createTenant: (data: Omit<Tenant, 'id' | 'createdAt'>) => Promise<string>;
+  updateTenant: (tenantId: string, patch: Partial<Tenant>) => Promise<void>;
+  deleteTenant: (tenantId: string) => Promise<void>;
   saveSettings: (next: SystemSettings) => Promise<void>;
 
   // Permissions helpers
+  activePlatformRole: PlatformRole;
+  isPlatformUser: boolean;
+  isMasterAdmin: boolean;
   hasPermission: (permission: Permission) => boolean;
   canAccess: (targetRoute: PageRoute) => boolean;
   isProjectScoped: boolean;
@@ -208,7 +230,15 @@ export function useApp() {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const { activeTenantId, activeTenant, registerTenants, setActiveTenantId } = useTenant();
+  const {
+    tenants,
+    activeTenantId,
+    activeTenant,
+    registerTenants,
+    setActiveTenantId,
+    upsertTenantLocal,
+    removeTenantLocal,
+  } = useTenant();
   const [authReady, setAuthReady] = useState(false);
   const [authProvider, setAuthProvider] = useState<'firebase' | 'laragon' | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -247,11 +277,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [allDocuments, setDocuments] = useState<ProjectDocument[]>([]);
   const [allAuditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [allTeamDirectory, setTeamDirectory] = useState<TeamDirectoryEntry[]>([]);
-  const [usersAdminList, setUsersAdminList] = useState<UserProfile[]>([]);
+  const [allUsersAdminList, setUsersAdminList] = useState<UserProfile[]>([]);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
 
+  const activePlatformRole: PlatformRole = useMemo(() => {
+    if (!profile) return 'None';
+    if (profile.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) return 'Master Admin';
+    return profile.platformRole || 'None';
+  }, [profile]);
+
+  const isPlatformUser = isPlatformStaffRole(activePlatformRole);
+  const isMasterAdmin = activePlatformRole === 'Master Admin';
+
   const activeRole: UserRole =
-    profile?.role === 'Administrator' && previewRole ? previewRole : profile?.role || 'Site Engineer';
+    (profile?.role === 'Administrator' || isPlatformUser) && previewRole
+      ? previewRole
+      : profile?.role || 'Site Engineer';
+
+  // Scoped user admin list: platform staff see all orgs, tenant admins see only their own org
+  const usersAdminList = useMemo(
+    () =>
+      isPlatformUser
+        ? allUsersAdminList
+        : allUsersAdminList.filter((u) => (u.tenantId || GOV_TENANT_ID) === activeTenantId),
+    [isPlatformUser, allUsersAdminList, activeTenantId]
+  );
 
   const isProjectScoped = useMemo(
     () =>
@@ -337,7 +387,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       nextRoute: PageRoute,
       opts?: { projectId?: string | null; siteId?: string | null; draftId?: string | null }
     ) => {
-      if (profile && !canAccessRoute(activeRole, nextRoute)) {
+      if (profile && !canAccessRoute(activeRole, nextRoute, activePlatformRole)) {
         notify('error', `Your active role (${activeRole}) does not have access to that page.`);
         return;
       }
@@ -347,7 +397,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (opts && 'draftId' in opts) setEditingDraftLocalId(opts.draftId ?? null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [profile, activeRole, notify]
+    [profile, activeRole, activePlatformRole, notify]
   );
 
   useEffect(() => {
@@ -393,6 +443,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             name: user.displayName || user.email?.split('@')[0] || 'NXIR360 User',
             email: user.email || '',
             role: isBootstrap ? 'Administrator' : 'Site Engineer',
+            platformRole: isBootstrap ? 'Master Admin' : 'None',
             organisation: 'NXIR360 Infrastructure Ltd',
             accountStatus: 'Active',
             assignedProjectIds: [],
@@ -406,6 +457,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             tenantId: GOV_TENANT_ID,
             name: newProfile.name,
             role: newProfile.role,
+            platformRole: newProfile.platformRole,
             organisation: newProfile.organisation,
             accountStatus: newProfile.accountStatus,
             assignedProjectIds: [],
@@ -415,11 +467,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } else {
           const existing = snap.data() as UserProfile;
           const userTenant = existing.tenantId || GOV_TENANT_ID;
+          const userPlatformRole: PlatformRole = isBootstrap
+            ? 'Master Admin'
+            : existing.platformRole || 'None';
           // Record last login timestamp (non-blocking)
           updateDoc(userRef, { lastLoginAt: nowIso }).catch(() => {});
-          if (isBootstrap && existing.role !== 'Administrator') {
+          if (
+            isBootstrap &&
+            (existing.role !== 'Administrator' || existing.platformRole !== 'Master Admin')
+          ) {
             await updateDoc(userRef, {
               role: 'Administrator',
+              platformRole: 'Master Admin',
               accountStatus: 'Active',
               tenantId: userTenant,
               lastLoginAt: nowIso,
@@ -432,6 +491,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 tenantId: userTenant,
                 name: existing.name,
                 role: 'Administrator',
+                platformRole: 'Master Admin',
                 organisation: existing.organisation || 'NXIR360 Infrastructure Ltd',
                 accountStatus: 'Active',
                 assignedProjectIds: existing.assignedProjectIds || [],
@@ -439,12 +499,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               },
               { merge: true }
             );
-            setProfile({ ...existing, role: 'Administrator', accountStatus: 'Active', tenantId: userTenant, lastLoginAt: nowIso });
+            setProfile({
+              ...existing,
+              role: 'Administrator',
+              platformRole: 'Master Admin',
+              accountStatus: 'Active',
+              tenantId: userTenant,
+              lastLoginAt: nowIso,
+            });
           } else {
-            if (existing.role !== 'Administrator') {
+            if (!isPlatformStaffRole(userPlatformRole)) {
               setActiveTenantId(userTenant);
             }
-            setProfile({ ...existing, tenantId: userTenant, lastLoginAt: nowIso });
+            setProfile({
+              ...existing,
+              tenantId: userTenant,
+              platformRole: userPlatformRole,
+              lastLoginAt: nowIso,
+            });
           }
         }
       } catch (err) {
@@ -466,8 +538,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLoadingData(true);
     setDataError(null);
     try {
-      const isAdminAccount = profile.role === 'Administrator';
-      const canReadFinance = roleHasPermission(profile.role, 'finance.view');
+      const isTenantAdmin = profile.role === 'Administrator';
+      const isPlatformAccount =
+        profile.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL ||
+        isPlatformStaffRole(profile.platformRole);
+      const canReadFinance =
+        isPlatformAccount || roleHasPermission(profile.role, 'finance.view');
       const scopeTenant = profile.tenantId || GOV_TENANT_ID;
 
       // Direct Laragon MySQL session — skip Firestore queries and read from PHP API
@@ -599,14 +675,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }))
           );
         }
-        setUsersAdminList(isAdminAccount ? [profile] : []);
+        setUsersAdminList(isTenantAdmin || isPlatformAccount ? [profile] : []);
         return;
       }
 
       if (!firebaseUser) return;
 
       const scopedQ = (colName: string, maxRows: number) =>
-        isAdminAccount
+        isPlatformAccount
           ? query(collection(db, colName), limit(maxRows))
           : query(collection(db, colName), where('tenantId', '==', scopeTenant), limit(maxRows));
 
@@ -676,9 +752,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSettings({ ...DEFAULT_SETTINGS, ...(setSnap.data() as Partial<SystemSettings>) });
       }
 
-      if (isAdminAccount) {
+      if (isPlatformAccount || isTenantAdmin) {
         try {
-          const usersSnap = await getDocs(query(collection(db, 'users'), limit(100)));
+          const usersQ = isPlatformAccount
+            ? query(collection(db, 'users'), limit(200))
+            : query(collection(db, 'users'), where('tenantId', '==', scopeTenant), limit(100));
+          const usersSnap = await getDocs(usersQ);
           setUsersAdminList(usersSnap.docs.map((d) => d.data() as UserProfile));
         } catch {
           // ignore if non-admin cache mismatch
@@ -704,17 +783,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const hasPermission = useCallback(
     (permission: Permission) => {
-      if (permission === 'users.manage' || permission === 'settings.manage' || permission === 'tenants.switch') {
-        return profile?.role === 'Administrator' && activeRole === 'Administrator';
+      if (permission === 'tenants.switch') {
+        return isPlatformUser;
+      }
+      if (permission === 'users.manage' || permission === 'settings.manage') {
+        return (
+          (profile?.role === 'Administrator' && activeRole === 'Administrator') ||
+          platformRoleHasPermission(activePlatformRole, 'platform.staff.manage')
+        );
       }
       return roleHasPermission(activeRole, permission);
     },
-    [activeRole, profile?.role]
+    [activeRole, activePlatformRole, isPlatformUser, profile?.role]
   );
 
   const canAccess = useCallback(
-    (targetRoute: PageRoute) => canAccessRoute(activeRole, targetRoute),
-    [activeRole]
+    (targetRoute: PageRoute) => canAccessRoute(activeRole, targetRoute, activePlatformRole),
+    [activeRole, activePlatformRole]
   );
 
   const canAdmin = hasPermission('users.manage');
@@ -1873,16 +1958,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const updateUserAdmin = useCallback(
     async (
       uid: string,
-      patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds' | 'tenantId'>>
+      patch: Partial<
+        Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds' | 'tenantId' | 'platformRole'>
+      >
     ) => {
-      const existing = usersAdminList.find((u) => u.uid === uid);
+      const existing = allUsersAdminList.find((u) => u.uid === uid);
       if (!existing) return;
       if (
         existing.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL &&
         ((patch.role && patch.role !== 'Administrator') ||
-          (patch.accountStatus && patch.accountStatus !== 'Active'))
+          (patch.accountStatus && patch.accountStatus !== 'Active') ||
+          (patch.platformRole && patch.platformRole !== 'Master Admin'))
       ) {
-        notify('error', 'The primary Administrator account cannot be demoted or suspended.');
+        notify('error', 'The Master Admin owner account cannot be demoted or suspended.');
         return;
       }
       if (
@@ -1893,20 +1981,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify('error', 'You cannot demote or suspend your own active Administrator session.');
         return;
       }
+      if (patch.platformRole !== undefined && !isMasterAdmin) {
+        notify('error', 'Only the Master Admin can assign or revoke platform sub-roles.');
+        return;
+      }
       const nowIso = new Date().toISOString();
       const updated: UserProfile = { ...existing, ...patch, updatedAt: nowIso };
       try {
-        await setDoc(doc(db, 'users', uid), updated);
-        await setDoc(doc(db, 'teamDirectory', uid), {
-          uid: updated.uid,
-          tenantId: updated.tenantId || GOV_TENANT_ID,
-          name: updated.name,
-          role: updated.role,
-          organisation: updated.organisation,
-          accountStatus: updated.accountStatus,
-          assignedProjectIds: updated.assignedProjectIds || [],
-          updatedAt: nowIso,
-        });
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'users', uid), updated);
+          await setDoc(doc(db, 'teamDirectory', uid), {
+            uid: updated.uid,
+            tenantId: updated.tenantId || GOV_TENANT_ID,
+            name: updated.name,
+            role: updated.role,
+            platformRole: updated.platformRole || 'None',
+            organisation: updated.organisation,
+            accountStatus: updated.accountStatus,
+            assignedProjectIds: updated.assignedProjectIds || [],
+            updatedAt: nowIso,
+          });
+        }
         setUsersAdminList((list) => list.map((u) => (u.uid === uid ? updated : u)));
         setTeamDirectory((list) =>
           list.some((d) => d.uid === uid)
@@ -1917,6 +2012,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                       tenantId: updated.tenantId || GOV_TENANT_ID,
                       name: updated.name,
                       role: updated.role,
+                      platformRole: updated.platformRole || 'None',
                       organisation: updated.organisation,
                       accountStatus: updated.accountStatus,
                       assignedProjectIds: updated.assignedProjectIds || [],
@@ -1927,13 +2023,124 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             : list
         );
         if (profile?.uid === uid) setProfile(updated);
-        await addAuditLog('Updated User Role/Status', 'User', uid, existing.role, updated.role);
+        await addAuditLog(
+          'Updated User Access',
+          'User',
+          uid,
+          `${existing.role} / ${existing.platformRole || 'None'}`,
+          `${updated.role} / ${updated.platformRole || 'None'}`
+        );
         notify('success', `Updated ${updated.name}.`);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
       }
     },
-    [usersAdminList, profile, addAuditLog, notify]
+    [allUsersAdminList, profile, isMasterAdmin, authProvider, addAuditLog, notify]
+  );
+
+  const updateUserPlatformRole = useCallback(
+    async (uid: string, platformRole: PlatformRole) => {
+      await updateUserAdmin(uid, { platformRole });
+    },
+    [updateUserAdmin]
+  );
+
+  const createTenant = useCallback(
+    async (data: Omit<Tenant, 'id' | 'createdAt'>): Promise<string> => {
+      if (!platformRoleHasPermission(activePlatformRole, 'platform.tenants.create')) {
+        notify('error', 'Your platform role cannot create new organizations.');
+        throw new Error('Unauthorized tenant creation');
+      }
+      const slug = (data.code || data.shortName || data.name)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 28);
+      const id = `tenant-${slug || makeId('org')}-${Date.now().toString(36).slice(-4)}`;
+      const record: Tenant = {
+        ...data,
+        id,
+        createdAt: new Date().toISOString(),
+        status: data.status || 'Active',
+        plan: data.plan || (data.sectorType === 'GOVERNMENT' ? 'Government' : 'Growth'),
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'tenants', id), record);
+        }
+        upsertTenantLocal(record);
+        await addAuditLog('Created Organization', 'Tenant', id, '', `${record.name} (${record.plan})`);
+        notify('success', `Created workspace for ${record.name}.`);
+        return id;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `tenants/${id}`);
+      }
+    },
+    [activePlatformRole, authProvider, upsertTenantLocal, addAuditLog, notify]
+  );
+
+  const updateTenant = useCallback(
+    async (tenantId: string, patch: Partial<Tenant>) => {
+      if (!platformRoleHasPermission(activePlatformRole, 'platform.tenants.edit')) {
+        notify('error', 'Your platform role cannot edit organizations.');
+        return;
+      }
+      const current = tenants.find((t) => t.id === tenantId);
+      const merged: Tenant = {
+        ...(current || {
+          id: tenantId,
+          name: tenantId,
+          shortName: tenantId,
+          code: tenantId,
+          sectorType: 'PRIVATE',
+          description: '',
+          defaultMapCenter: { longitude: 8.6753, latitude: 9.082, zoom: 5.4 },
+        }),
+        ...patch,
+        id: tenantId,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'tenants', tenantId), merged, { merge: true });
+        }
+        upsertTenantLocal(merged);
+        await addAuditLog(
+          'Updated Organization',
+          'Tenant',
+          tenantId,
+          current?.status || '',
+          `${merged.name} · ${merged.status || 'Active'} · ${merged.plan || ''}`
+        );
+        notify('success', `Updated ${merged.name}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenantId}`);
+      }
+    },
+    [activePlatformRole, tenants, authProvider, upsertTenantLocal, addAuditLog, notify]
+  );
+
+  const deleteTenant = useCallback(
+    async (tenantId: string) => {
+      if (!platformRoleHasPermission(activePlatformRole, 'platform.tenants.delete')) {
+        notify('error', 'Only the Master Admin can delete organizations.');
+        return;
+      }
+      if (tenantId === GOV_TENANT_ID) {
+        notify('error', 'The primary default organization cannot be deleted.');
+        return;
+      }
+      try {
+        if (authProvider === 'firebase') {
+          await deleteDoc(doc(db, 'tenants', tenantId));
+        }
+        removeTenantLocal(tenantId);
+        await addAuditLog('Deleted Organization', 'Tenant', tenantId, 'Active', 'Deleted');
+        notify('success', 'Organization removed from platform registry.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `tenants/${tenantId}`);
+      }
+    },
+    [activePlatformRole, authProvider, removeTenantLocal, addAuditLog, notify]
   );
 
   const saveSettings = useCallback(
@@ -2106,6 +2313,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     auditLogs,
     teamDirectory,
     usersAdminList,
+    allProjects,
+    allSites,
+    allFieldReports,
+    allPayments,
+    allVariations,
+    allTeamDirectory,
+    allAuditLogs,
+    allUsersAdminList,
     settings,
     projectMetricsMap,
     hasDemoData,
@@ -2148,7 +2363,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateVariation,
     createDocument,
     updateUserAdmin,
+    updateUserPlatformRole,
+    createTenant,
+    updateTenant,
+    deleteTenant,
     saveSettings,
+    activePlatformRole,
+    isPlatformUser,
+    isMasterAdmin,
     hasPermission,
     canAccess,
     isProjectScoped,

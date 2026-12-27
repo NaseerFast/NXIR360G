@@ -1,4 +1,4 @@
-import type { PageRoute, UserRole } from '../types';
+import type { PageRoute, PlatformRole, UserRole } from '../types';
 
 export const ALL_ROLES: readonly UserRole[] = [
   'Administrator',
@@ -8,6 +8,88 @@ export const ALL_ROLES: readonly UserRole[] = [
   'Consultant',
   'Finance',
 ] as const;
+
+export const PLATFORM_ROLES: readonly PlatformRole[] = [
+  'Master Admin',
+  'Platform Operations',
+  'Platform Support',
+  'Platform Billing',
+  'Platform Auditor',
+  'None',
+] as const;
+
+export type PlatformPermission =
+  | 'platform.console'
+  | 'platform.tenants.create'
+  | 'platform.tenants.edit'
+  | 'platform.tenants.delete'
+  | 'platform.tenants.switch'
+  | 'platform.staff.manage'
+  | 'platform.billing.manage'
+  | 'platform.audit.view';
+
+export const PLATFORM_ROLE_META: Record<
+  PlatformRole,
+  { label: string; scope: string; permissions: readonly PlatformPermission[] }
+> = {
+  'Master Admin': {
+    label: 'Master Admin (Owner)',
+    scope: 'Full platform ownership: create/delete organizations, assign platform sub-roles, manage billing, and enter any tenant workspace.',
+    permissions: [
+      'platform.console',
+      'platform.tenants.create',
+      'platform.tenants.edit',
+      'platform.tenants.delete',
+      'platform.tenants.switch',
+      'platform.staff.manage',
+      'platform.billing.manage',
+      'platform.audit.view',
+    ],
+  },
+  'Platform Operations': {
+    label: 'Platform Operations',
+    scope: 'Onboard and edit organizations, monitor delivery across tenants, and step into workspaces for operational support.',
+    permissions: [
+      'platform.console',
+      'platform.tenants.create',
+      'platform.tenants.edit',
+      'platform.tenants.switch',
+      'platform.audit.view',
+    ],
+  },
+  'Platform Support': {
+    label: 'Platform Support',
+    scope: 'Inspect tenant directory and enter client workspaces to assist teams and troubleshoot field workflows.',
+    permissions: ['platform.console', 'platform.tenants.switch'],
+  },
+  'Platform Billing': {
+    label: 'Platform Billing',
+    scope: 'Manage subscription plans, seat/project quotas, and suspension status across client organizations.',
+    permissions: ['platform.console', 'platform.billing.manage', 'platform.tenants.edit'],
+  },
+  'Platform Auditor': {
+    label: 'Platform Auditor',
+    scope: 'Read-only cross-tenant audit logs, compliance review, and portfolio reporting oversight.',
+    permissions: ['platform.console', 'platform.audit.view', 'platform.tenants.switch'],
+  },
+  None: {
+    label: 'Organization Member only',
+    scope: 'Scoped strictly to their assigned company or government workspace.',
+    permissions: [],
+  },
+};
+
+export function isPlatformStaffRole(role?: PlatformRole | null): boolean {
+  return Boolean(role && role !== 'None');
+}
+
+export function platformRoleHasPermission(
+  role: PlatformRole | undefined | null,
+  permission: PlatformPermission
+): boolean {
+  if (!role || role === 'None') return false;
+  return PLATFORM_ROLE_META[role]?.permissions.includes(permission) ?? false;
+}
 
 export type Permission =
   | 'dashboard.view'
@@ -289,12 +371,24 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
     label: 'System Settings',
     description: 'Configure scoring weights, session timeout, and integrations.',
   },
+  'master-admin': {
+    roles: ['Administrator'],
+    label: 'Master Admin Console',
+    description: 'Manage all client organizations, SaaS plans, quotas, and platform staff sub-roles.',
+  },
 };
 
-export function canAccessRoute(role: UserRole, route: PageRoute): boolean {
+export function canAccessRoute(
+  role: UserRole,
+  route: PageRoute,
+  platformRole?: PlatformRole | null
+): boolean {
+  if (route === 'master-admin') {
+    return isPlatformStaffRole(platformRole);
+  }
   const policy = ROUTE_ACCESS[route];
   if (!policy) return false;
-  return policy.roles.includes(role);
+  return policy.roles.includes(role) || isPlatformStaffRole(platformRole);
 }
 
 export function getDefaultRouteForRole(role: UserRole): PageRoute {

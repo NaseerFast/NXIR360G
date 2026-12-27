@@ -24,6 +24,7 @@ import {
   CheckCircle2,
   Info,
   Building2,
+  ShieldCheck,
 } from 'lucide-react';
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AppProvider, useApp } from './context/AppContext';
@@ -55,11 +56,18 @@ import {
   VariationsView,
 } from './components/CommercialAndAdminViews';
 import { DEMO_BANNER_TEXT } from './data/demoSeedData';
+import { MasterAdminView } from './components/MasterAdminView';
 
 const NAV_GROUPS: {
   title: string;
   items: { route: PageRoute; label: string; icon: React.ComponentType<{ className?: string }> }[];
 }[] = [
+  {
+    title: 'Platform',
+    items: [
+      { route: 'master-admin', label: 'Master Admin Console', icon: ShieldCheck },
+    ],
+  },
   {
     title: 'Overview',
     items: [
@@ -120,6 +128,8 @@ function WorkspaceShell() {
     canAccess,
     hasPermission,
     isProjectScoped,
+    isPlatformUser,
+    activePlatformRole,
     sessionRemainingSeconds,
     sessionWarningOpen,
     extendSession,
@@ -136,7 +146,7 @@ function WorkspaceShell() {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const canSwitchTenant = profile?.role === 'Administrator';
+  const canSwitchTenant = isPlatformUser;
 
   if (!authReady) {
     return (
@@ -221,6 +231,8 @@ function WorkspaceShell() {
         return <UsersAdminView />;
       case 'settings':
         return <SystemSettingsView />;
+      case 'master-admin':
+        return <MasterAdminView />;
       default:
         return <ExecutiveDashboardView />;
     }
@@ -336,7 +348,7 @@ function WorkspaceShell() {
           <div className="min-w-0">
             <div className="text-xs font-semibold text-white truncate">{profile.name}</div>
             <div className="text-[11px] text-slate-400 truncate">
-              {activeRole}
+              {isPlatformUser ? activePlatformRole : activeRole}
               {isProjectScoped ? ' · Scoped' : ''}
             </div>
           </div>
@@ -403,23 +415,33 @@ function WorkspaceShell() {
                 >
                   {tenants.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.shortName} · {t.sectorType === 'PRIVATE' ? 'Private' : 'Gov'}
+                      {t.shortName} · {t.organizationType || (t.sectorType === 'PRIVATE' ? 'Private' : 'Gov')}
                     </option>
                   ))}
                 </select>
               ) : (
-                <span className="text-xs font-semibold text-slate-900 truncate max-w-[180px]">
+                <span className="text-xs font-semibold text-slate-900 truncate max-w-[200px]">
                   {activeTenant.name}
                 </span>
               )}
+              {isPlatformUser && route !== 'master-admin' && (
+                <button
+                  type="button"
+                  onClick={() => navigate('master-admin')}
+                  className="hidden lg:inline-flex items-center gap-1 h-7 px-2 text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200 cursor-pointer whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  Master Console
+                </button>
+              )}
               <span
-                className={`hidden md:inline-block text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                className={`hidden xl:inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded border whitespace-nowrap ${
                   activeTenant.sectorType === 'PRIVATE'
                     ? 'bg-sky-50 border-sky-200 text-sky-900'
                     : 'bg-slate-100 border-slate-300 text-slate-700'
                 }`}
               >
-                {terms.workspaceBadge}
+                {activeTenant.plan || terms.workspaceBadge}
               </span>
               {hasDemoData && (
                 <span

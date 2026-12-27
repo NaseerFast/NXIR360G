@@ -13,10 +13,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { laragonMysqlService } from '../services/laragonMysqlService';
-import { GOV_TENANT_ID, PRIV_TENANT_ID } from '../context/TenantContext';
+import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import { SafeImage } from './ui/Primitives';
 
 export function LoginView() {
+  const { tenants } = useTenant();
   const {
     signInWithLaragon,
     registerWithLaragon,
@@ -267,7 +268,7 @@ export function LoginView() {
                 </div>
                 <div>
                   <label htmlFor="auth-tenant" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Workspace Sector
+                    Organization Workspace
                   </label>
                   <select
                     id="auth-tenant"
@@ -275,8 +276,11 @@ export function LoginView() {
                     onChange={(e) => setTenantId(e.target.value)}
                     className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
                   >
-                    <option value={GOV_TENANT_ID}>Government</option>
-                    <option value={PRIV_TENANT_ID}>Private Developer</option>
+                    {tenants.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

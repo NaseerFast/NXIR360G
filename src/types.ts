@@ -8,6 +8,24 @@ export type UserRole =
 
 export type AccountStatus = 'Active' | 'Suspended' | 'Pending';
 
+export type PlatformRole =
+  | 'None'
+  | 'Master Admin'
+  | 'Platform Operations'
+  | 'Platform Support'
+  | 'Platform Billing'
+  | 'Platform Auditor';
+
+export type OrganizationType =
+  | 'Construction Company'
+  | 'Federal / State Government'
+  | 'Real Estate Developer'
+  | 'Engineering Consultancy'
+  | 'Infrastructure Agency';
+
+export type TenantPlan = 'Trial' | 'Starter' | 'Growth' | 'Enterprise' | 'Government';
+export type TenantStatus = 'Active' | 'Trial' | 'Suspended';
+
 export type TenantSector = 'GOVERNMENT' | 'PRIVATE';
 
 export interface Tenant {
@@ -16,6 +34,15 @@ export interface Tenant {
   shortName: string;
   code: string;
   sectorType: TenantSector;
+  organizationType?: OrganizationType;
+  plan?: TenantPlan;
+  status?: TenantStatus;
+  state?: string;
+  primaryContactName?: string;
+  primaryContactEmail?: string;
+  maxUsers?: number;
+  maxProjects?: number;
+  accentColor?: string;
   description: string;
   defaultMapCenter: { longitude: number; latitude: number; zoom: number };
   isDemo?: boolean;
@@ -102,6 +129,7 @@ export interface UserProfile {
   name: string;
   email: string;
   role: UserRole;
+  platformRole?: PlatformRole;
   organisation: string;
   tenantId?: string;
   accountStatus: AccountStatus;
@@ -115,6 +143,7 @@ export interface TeamDirectoryEntry {
   uid: string;
   name: string;
   role: UserRole;
+  platformRole?: PlatformRole;
   organisation: string;
   tenantId?: string;
   accountStatus: AccountStatus;
@@ -467,4 +496,5 @@ export type PageRoute =
   | 'variations'
   | 'reports'
   | 'users'
-  | 'settings';
+  | 'settings'
+  | 'master-admin';

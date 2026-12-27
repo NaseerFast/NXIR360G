@@ -4,6 +4,8 @@ import { getSectorTerms, type SectorTerms } from '../config/tenantTerminology';
 
 export const GOV_TENANT_ID = 'tenant-gov-ng';
 export const PRIV_TENANT_ID = 'tenant-priv-ng';
+export const APEX_TENANT_ID = 'tenant-apex-civil';
+export const MERIDIAN_TENANT_ID = 'tenant-meridian-eng';
 
 export const DEFAULT_TENANTS: Tenant[] = [
   {
@@ -12,6 +14,15 @@ export const DEFAULT_TENANTS: Tenant[] = [
     shortName: 'FGN-INFRA',
     code: 'GOV-NG',
     sectorType: 'GOVERNMENT',
+    organizationType: 'Federal / State Government',
+    plan: 'Government',
+    status: 'Active',
+    state: 'FCT Abuja',
+    primaryContactName: 'Engr. Babatunde Adewale',
+    primaryContactEmail: 'pmo@fgn-infra.gov.ng',
+    maxUsers: 250,
+    maxProjects: 100,
+    accentColor: '#0f766e',
     description: 'Public-sector highways, bridges, hospitals, schools, and municipal water projects.',
     defaultMapCenter: { longitude: 8.6753, latitude: 9.082, zoom: 5.4 },
     isDemo: true,
@@ -20,15 +31,63 @@ export const DEFAULT_TENANTS: Tenant[] = [
     id: PRIV_TENANT_ID,
     name: 'Crestline Developments Ltd',
     shortName: 'CRESTLINE',
-    code: 'PRIV-NG',
+    code: 'CLD-NG',
     sectorType: 'PRIVATE',
+    organizationType: 'Real Estate Developer',
+    plan: 'Enterprise',
+    status: 'Active',
+    state: 'Lagos',
+    primaryContactName: 'Arc. Tunde Bakare',
+    primaryContactEmail: 'delivery@crestline.ng',
+    maxUsers: 80,
+    maxProjects: 40,
+    accentColor: '#b45309',
     description: 'Private commercial towers, gated residential estates, and mixed-use urban hubs.',
     defaultMapCenter: { longitude: 5.2, latitude: 7.75, zoom: 6.1 },
+    isDemo: true,
+  },
+  {
+    id: APEX_TENANT_ID,
+    name: 'Apex Civil & Roads Construction',
+    shortName: 'APEX CIVIL',
+    code: 'APX-NG',
+    sectorType: 'PRIVATE',
+    organizationType: 'Construction Company',
+    plan: 'Growth',
+    status: 'Active',
+    state: 'Kano',
+    primaryContactName: 'Engr. Yusuf Danjuma',
+    primaryContactEmail: 'ops@apexcivil.com.ng',
+    maxUsers: 45,
+    maxProjects: 20,
+    accentColor: '#0369a1',
+    description: 'Heavy civil contractor delivering regional arterial roads, industrial yards, and concrete culverts.',
+    defaultMapCenter: { longitude: 8.52, latitude: 11.4, zoom: 6.8 },
+    isDemo: true,
+  },
+  {
+    id: MERIDIAN_TENANT_ID,
+    name: 'Meridian Engineering Partners',
+    shortName: 'MERIDIAN',
+    code: 'MEP-NG',
+    sectorType: 'PRIVATE',
+    organizationType: 'Engineering Consultancy',
+    plan: 'Trial',
+    status: 'Trial',
+    state: 'Rivers',
+    primaryContactName: 'QS Nneka Okafor',
+    primaryContactEmail: 'advisory@meridianpartners.ng',
+    maxUsers: 15,
+    maxProjects: 8,
+    accentColor: '#475569',
+    description: 'Independent supervising engineers and quantity surveyors overseeing QA/QC and valuations.',
+    defaultMapCenter: { longitude: 7.0498, latitude: 4.8156, zoom: 9.2 },
     isDemo: true,
   },
 ];
 
 const STORAGE_ACTIVE_TENANT = 'nxir360_active_tenant_id';
+const STORAGE_CUSTOM_TENANTS = 'nxir360_custom_tenants_v1';
 
 interface TenantContextValue {
   tenants: Tenant[];
@@ -39,6 +98,8 @@ interface TenantContextValue {
   isGovernment: boolean;
   setActiveTenantId: (tenantId: string) => void;
   registerTenants: (incoming: Tenant[]) => void;
+  upsertTenantLocal: (tenant: Tenant) => void;
+  removeTenantLocal: (tenantId: string) => void;
 }
 
 const TenantContext = createContext<TenantContextValue | null>(null);
@@ -49,8 +110,38 @@ export function useTenant() {
   return ctx;
 }
 
+function loadInitialTenants(): Tenant[] {
+  const map = new Map<string, Tenant>();
+  for (const t of DEFAULT_TENANTS) map.set(t.id, t);
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(STORAGE_CUSTOM_TENANTS);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Tenant[];
+        if (Array.isArray(parsed)) {
+          for (const t of parsed) {
+            if (t && t.id && t.name) map.set(t.id, t);
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted cache
+    }
+  }
+  return Array.from(map.values());
+}
+
+function persistTenantsCache(list: Tenant[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_CUSTOM_TENANTS, JSON.stringify(list));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function TenantProvider({ children }: { children: React.ReactNode }) {
-  const [tenants, setTenants] = useState<Tenant[]>(DEFAULT_TENANTS);
+  const [tenants, setTenants] = useState<Tenant[]>(() => loadInitialTenants());
   const [activeTenantId, setActiveTenantIdState] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem(STORAGE_ACTIVE_TENANT);
@@ -75,8 +166,30 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       for (const t of incoming) {
         if (t && t.id && t.name) map.set(t.id, t);
       }
-      return Array.from(map.values());
+      const next = Array.from(map.values());
+      persistTenantsCache(next);
+      return next;
     });
+  }, []);
+
+  const upsertTenantLocal = useCallback((tenant: Tenant) => {
+    setTenants((prev) => {
+      const map = new Map<string, Tenant>();
+      for (const t of prev) map.set(t.id, t);
+      map.set(tenant.id, tenant);
+      const next = Array.from(map.values());
+      persistTenantsCache(next);
+      return next;
+    });
+  }, []);
+
+  const removeTenantLocal = useCallback((tenantId: string) => {
+    setTenants((prev) => {
+      const next = prev.filter((t) => t.id !== tenantId);
+      persistTenantsCache(next);
+      return next;
+    });
+    setActiveTenantIdState((curr) => (curr === tenantId ? GOV_TENANT_ID : curr));
   }, []);
 
   const activeTenant = useMemo(() => {
@@ -95,8 +208,18 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       isGovernment: activeTenant.sectorType === 'GOVERNMENT',
       setActiveTenantId,
       registerTenants,
+      upsertTenantLocal,
+      removeTenantLocal,
     }),
-    [tenants, activeTenant, terms, setActiveTenantId, registerTenants]
+    [
+      tenants,
+      activeTenant,
+      terms,
+      setActiveTenantId,
+      registerTenants,
+      upsertTenantLocal,
+      removeTenantLocal,
+    ]
   );
 
   return <TenantContext.Provider value={value}>{children}</TenantContext.Provider>;
