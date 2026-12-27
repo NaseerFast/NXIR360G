@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { SafeImage } from './ui/Primitives';
 
 export function LoginView() {
-  const { signInWithGoogle } = useApp();
+  const { signInWithGoogle, signingIn, authError } = useApp();
 
   return (
     <div className="min-h-screen bg-[#f5f7fa] grid lg:grid-cols-12">
@@ -76,10 +76,20 @@ export function LoginView() {
             </p>
           </div>
 
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 leading-relaxed"
+            >
+              {authError}
+            </div>
+          )}
+
           <button
             type="button"
+            disabled={signingIn}
             onClick={signInWithGoogle}
-            className="w-full h-12 flex items-center justify-center gap-3 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+            className="w-full h-12 flex items-center justify-center gap-3 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -87,7 +97,7 @@ export function LoginView() {
                 d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
               />
             </svg>
-            <span>Continue with Google</span>
+            <span>{signingIn ? 'Signing in...' : 'Continue with Google'}</span>
             <ArrowRight className="w-4 h-4 ml-auto opacity-75" />
           </button>
 

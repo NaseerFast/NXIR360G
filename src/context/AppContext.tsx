@@ -69,6 +69,8 @@ interface AppContextValue {
   previewRole: UserRole | null;
   loadingData: boolean;
   dataError: string | null;
+  signingIn: boolean;
+  authError: string | null;
 
   // Navigation
   route: PageRoute;
@@ -181,6 +183,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [previewRole, setPreviewRole] = useState<UserRole | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const [route, setRoute] = useState<PageRoute>('dashboard');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -316,7 +320,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } catch (err) {
-        handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
+        console.error('Profile load/create failed:', err);
+        const msg = err instanceof Error ? err.message : String(err);
+        setAuthError(
+          `Signed in with Google, but loading your workspace profile failed: ${msg}`
+        );
+        setProfile(null);
       } finally {
         setAuthReady(true);
       }
@@ -479,12 +488,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signInWithGoogle = useCallback(async () => {
+    setAuthError(null);
+    setSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
       notify('success', 'Signed in to NXIR360 Connect.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in was canceled or blocked.';
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      let msg = err instanceof Error ? err.message : 'Sign-in was canceled or blocked.';
+      if (code === 'auth/unauthorized-domain') {
+        msg = `This domain (${window.location.hostname}) is not authorized in Firebase Authentication. Add "${window.location.hostname}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+      } else if (code === 'auth/popup-blocked') {
+        msg = 'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.';
+      } else if (code === 'auth/popup-closed-by-user') {
+        msg = 'The Google sign-in popup was closed before finishing. Please try again.';
+      } else if (code === 'auth/cancelled-popup-request') {
+        msg = 'A previous sign-in popup was still open. Please try again.';
+      } else if (code === 'auth/operation-not-allowed') {
+        msg = 'Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.';
+      } else if (code === 'auth/network-request-failed') {
+        msg = 'Network error while contacting Google Sign-In. Check your internet connection or VPN/ad-blocker.';
+      }
+      setAuthError(msg);
       notify('error', msg);
+    } finally {
+      setSigningIn(false);
     }
   }, [notify]);
 
@@ -1289,6 +1320,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPreviewRole,
     loadingData,
     dataError,
+    signingIn,
+    authError,
     route,
     selectedProjectId,
     selectedSiteId,
