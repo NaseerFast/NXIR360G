@@ -14,6 +14,13 @@ import {
 import { useApp } from '../context/AppContext';
 import type { ActivityProgressUpdate, OfflineQueueItem } from '../types';
 import { compressImageFile, makeId } from '../utils/imageUtils';
+import {
+  checkCanSaveQueueItem,
+  checkCanStoreAdditionalPhoto,
+  formatBytesCompact,
+  measureSerializedBytes,
+  OfflineStorageQuotaError,
+} from '../services/offlineQueue';
 import { ConfirmDialog, PageHeader, StatusTag } from './ui/Primitives';
 
 const WEATHER_OPTIONS = [
@@ -184,8 +191,20 @@ export function FieldReportFormView() {
       const act = projectActivities.find((a) => a.id === (photoActivityId || linkedActivityId));
       const now = new Date();
       const added: OfflineQueueItem['photos'] = [];
+      let runningDraftBytes = measureSerializedBytes(JSON.stringify(photos));
+      let quotaWarningShown: string | null = null;
+      let skippedForQuota = 0;
+
       for (const file of files.slice(0, 4)) {
         const dataUrl = await compressImageFile(file, 900, 0.72);
+        const check = checkCanStoreAdditionalPhoto(dataUrl, runningDraftBytes);
+        if (!check.ok) {
+          skippedForQuota += 1;
+          notify('error', check.error || 'Offline storage limit reached.');
+          break;
+        }
+        if (check.warning) quotaWarningShown = check.warning;
+        runningDraftBytes += check.photoBytes;
         added.push({
           id: makeId('photo'),
           title: photoTitle.trim() || file.name.replace(/\.[^.]+$/, ''),
@@ -199,10 +218,20 @@ export function FieldReportFormView() {
           gpsAccuracy,
         });
       }
-      setPhotos((prev) => [...prev, ...added].slice(0, 8));
-      setPhotoTitle('');
-      setDirty(true);
-      notify('success', `${added.length} photograph${added.length > 1 ? 's' : ''} attached.`);
+      if (added.length > 0) {
+        setPhotos((prev) => [...prev, ...added].slice(0, 8));
+        setPhotoTitle('');
+        setDirty(true);
+        notify(
+          'success',
+          `${added.length} photograph${added.length > 1 ? 's' : ''} attached (${formatBytesCompact(runningDraftBytes)} total draft photos).`
+        );
+        if (quotaWarningShown) {
+          notify('info', quotaWarningShown);
+        }
+      } else if (skippedForQuota === 0) {
+        notify('info', 'No photographs attached.');
+      }
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Could not attach photograph.');
     }
@@ -274,7 +303,7 @@ export function FieldReportFormView() {
     }
     setErrorMsg(null);
     const payload = buildPayload('Draft');
-    saveOfflineDraftOrQueue({
+    const draftItem: OfflineQueueItem = {
       localId,
       clientRequestId,
       report: payload,
@@ -282,10 +311,27 @@ export function FieldReportFormView() {
       syncState: 'Draft',
       attempts: 0,
       savedAt: new Date().toISOString(),
-    });
-    setDirty(false);
-    notify('success', 'Draft saved locally on this device.');
-    navigate('drafts');
+    };
+    const quotaCheck = checkCanSaveQueueItem(draftItem, offlineQueue);
+    if (!quotaCheck.ok) {
+      setErrorMsg(quotaCheck.error);
+      notify('error', quotaCheck.error || 'Offline storage limit reached.');
+      return;
+    }
+    try {
+      saveOfflineDraftOrQueue(draftItem);
+      setDirty(false);
+      notify('success', 'Draft saved locally on this device.');
+      if (quotaCheck.warning) notify('info', quotaCheck.warning);
+      navigate('drafts');
+    } catch (err) {
+      const msg =
+        err instanceof OfflineStorageQuotaError
+          ? err.message
+          : 'Could not save draft to browser storage.';
+      setErrorMsg(msg);
+      notify('error', msg);
+    }
   };
 
   const handleSubmit = async () => {
@@ -298,7 +344,7 @@ export function FieldReportFormView() {
 
     if (!isOnline) {
       const payload = buildPayload('Pending sync');
-      saveOfflineDraftOrQueue({
+      const queuedItem: OfflineQueueItem = {
         localId,
         clientRequestId,
         report: payload,
@@ -306,10 +352,27 @@ export function FieldReportFormView() {
         syncState: 'Pending sync',
         attempts: 0,
         savedAt: new Date().toISOString(),
-      });
-      setDirty(false);
-      notify('info', 'No connectivity. Report queued in Pending Synchronisation.');
-      navigate('pending-sync');
+      };
+      const quotaCheck = checkCanSaveQueueItem(queuedItem, offlineQueue);
+      if (!quotaCheck.ok) {
+        setErrorMsg(quotaCheck.error);
+        notify('error', quotaCheck.error || 'Offline storage limit reached.');
+        return;
+      }
+      try {
+        saveOfflineDraftOrQueue(queuedItem);
+        setDirty(false);
+        notify('info', 'No connectivity. Report queued in Pending Synchronisation.');
+        if (quotaCheck.warning) notify('info', quotaCheck.warning);
+        navigate('pending-sync');
+      } catch (err) {
+        const msg =
+          err instanceof OfflineStorageQuotaError
+            ? err.message
+            : 'Could not queue report in browser storage.';
+        setErrorMsg(msg);
+        notify('error', msg);
+      }
       return;
     }
 
@@ -328,26 +391,39 @@ export function FieldReportFormView() {
       navigate('review-queue');
     } catch (submitErr) {
       const payload = buildPayload('Pending sync');
-      saveOfflineDraftOrQueue({
-        localId,
-        clientRequestId,
-        report: payload,
-        photos,
-        syncState: 'Sync failed',
-        attempts: 1,
-        lastError: submitErr instanceof Error ? submitErr.message : 'Upload interrupted.',
-        savedAt: new Date().toISOString(),
-      });
-      setDirty(false);
-      notify('error', 'Upload failed. Saved safely in Pending Synchronisation for retry.');
-      navigate('pending-sync');
+      try {
+        saveOfflineDraftOrQueue({
+          localId,
+          clientRequestId,
+          report: payload,
+          photos,
+          syncState: 'Sync failed',
+          attempts: 1,
+          lastError: submitErr instanceof Error ? submitErr.message : 'Upload interrupted.',
+          savedAt: new Date().toISOString(),
+        });
+        setDirty(false);
+        notify('error', 'Upload failed. Saved safely in Pending Synchronisation for retry.');
+        navigate('pending-sync');
+      } catch (quotaErr) {
+        const msg =
+          quotaErr instanceof OfflineStorageQuotaError
+            ? `Upload failed AND ${quotaErr.message}`
+            : submitErr instanceof Error
+            ? submitErr.message
+            : 'Upload failed and could not be queued locally.';
+        setErrorMsg(msg);
+        notify('error', msg);
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
   const stepLabels = ['Site & Weather', 'Progress & Crew', 'Issues & Safety', 'Photos & Submit'];
-  const queuedCount = offlineQueue.filter((item) => item.syncState !== 'Draft').length;
+  const queuedCount = offlineQueue.filter(
+    (item) => item.syncState !== 'Draft' && item.syncState !== 'Synced'
+  ).length;
 
   return (
     <div className="max-w-3xl mx-auto space-y-5 pb-24 lg:pb-10">

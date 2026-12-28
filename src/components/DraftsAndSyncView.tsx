@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { RefreshCw, Trash2, Wifi, WifiOff, Edit3, Plus } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { RefreshCw, Trash2, Wifi, WifiOff, Edit3, Plus, HardDrive, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { formatBytesCompact, getOfflineStorageStats } from '../services/offlineQueue';
 import { ConfirmDialog, EmptyState, PageHeader, StatusTag } from './ui/Primitives';
 
 export function MyDraftsView() {
@@ -133,12 +134,17 @@ export function PendingSyncView() {
     isSyncingQueue,
     syncOfflineQueue,
     removeFromOfflineQueue,
+    clearSyncedFromOfflineQueue,
     navigate,
   } = useApp();
   const [confirmDropId, setConfirmDropId] = useState<string | null>(null);
 
-  const queued = offlineQueue.filter((q) => q.syncState !== 'Draft');
-  const failedCount = queued.filter((q) => q.syncState === 'Sync failed').length;
+  const nonDrafts = offlineQueue.filter((q) => q.syncState !== 'Draft');
+  const retryable = nonDrafts.filter((q) => q.syncState !== 'Synced');
+  const syncedItems = nonDrafts.filter((q) => q.syncState === 'Synced');
+  const failedCount = retryable.filter((q) => q.syncState === 'Sync failed').length;
+
+  const storageStats = useMemo(() => getOfflineStorageStats(offlineQueue), [offlineQueue]);
 
   return (
     <div className="space-y-6">
@@ -161,12 +167,12 @@ export function PendingSyncView() {
             </button>
             <button
               type="button"
-              disabled={!isOnline || isSyncingQueue || queued.length === 0}
-              onClick={() => syncOfflineQueue()}
+              disabled={!isOnline || isSyncingQueue || retryable.length === 0}
+              onClick={() => void syncOfflineQueue()}
               className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${isSyncingQueue ? 'animate-spin' : ''}`} />
-              {isSyncingQueue ? 'Syncing...' : `Sync All (${queued.length})`}
+              {isSyncingQueue ? 'Syncing...' : `Sync All (${retryable.length})`}
             </button>
           </div>
         }
@@ -182,27 +188,49 @@ export function PendingSyncView() {
         <div>
           <div className="text-slate-500">Duplicate Protection</div>
           <div className="font-semibold text-slate-900 mt-0.5">
-            Idempotent request key preserved per report
+            Deterministic ID &amp; clientRequestId guard
           </div>
         </div>
         <div>
-          <div className="text-slate-500">Original Metadata</div>
-          <div className="font-semibold text-slate-900 mt-0.5">
-            Date, time, GPS &amp; submitting user retained on sync
+          <div className="text-slate-500 inline-flex items-center gap-1">
+            <HardDrive className="w-3.5 h-3.5" />
+            Offline Storage ({storageStats.photoCount} photo{storageStats.photoCount === 1 ? '' : 's'})
+          </div>
+          <div className="font-semibold text-slate-900 mt-0.5 font-mono">
+            {formatBytesCompact(storageStats.totalUsedBytes)} / ~5.00 MB ({storageStats.percentUsed}%)
           </div>
         </div>
       </div>
+
+      {storageStats.warningMessage && (
+        <div
+          role="alert"
+          className={`rounded-lg border px-4 py-3 flex items-start gap-2.5 text-xs ${
+            storageStats.level === 'critical'
+              ? 'bg-red-50 border-red-200 text-red-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">
+              {storageStats.level === 'critical' ? 'Storage nearly full: ' : 'Storage advisory: '}
+            </span>
+            {storageStats.warningMessage}
+          </div>
+        </div>
+      )}
 
       {failedCount > 0 && (
         <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-xs text-red-900">
             <span className="font-semibold">{failedCount} upload{failedCount > 1 ? 's' : ''} need attention.</span>{' '}
-            Check connectivity, then retry the report or reports below.
+            Already-synced items stay locked as Synced; only failed report(s) will be retried.
           </div>
           {isOnline && (
             <button
               type="button"
-              onClick={() => syncOfflineQueue()}
+              onClick={() => void syncOfflineQueue(undefined, { retryFailedOnly: true })}
               disabled={isSyncingQueue}
               className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-50 cursor-pointer"
             >
@@ -213,7 +241,7 @@ export function PendingSyncView() {
         </div>
       )}
 
-      {queued.length === 0 ? (
+      {nonDrafts.length === 0 ? (
         <EmptyState
           title="All reports are synchronised"
           description="There are no unsynchronised field reports waiting in your device queue. Toggle offline mode above or inside the Field Report form to test queued reporting."
@@ -221,47 +249,93 @@ export function PendingSyncView() {
           onAction={() => navigate('field-report', { draftId: null })}
         />
       ) : (
-        <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-200">
-          {queued.map((item) => (
-            <div key={item.localId} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-sm text-slate-900">{item.report.siteName}</span>
-                  <StatusTag label={item.syncState} />
-                </div>
-                <div className="text-xs text-slate-500">
-                  {item.report.projectName} · Report Date {item.report.reportDate} · {item.photos.length} photo(s) · Attempts: {item.attempts}
-                </div>
-                <div className="text-[11px] font-mono text-slate-500">
-                  Key: {item.clientRequestId} · GPS: {item.report.gpsStatus}
-                </div>
-                {item.lastError && (
-                  <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5 mt-1">
-                    Sync error: {item.lastError}
+        <div className="space-y-4">
+          {retryable.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-200">
+              {retryable.map((item) => (
+                <div key={item.localId} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-sm text-slate-900">{item.report.siteName}</span>
+                      <StatusTag label={item.syncState} />
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {item.report.projectName} · Report Date {item.report.reportDate} · {item.photos.length} photo(s)
+                      {item.uploadedPhotoIds?.length ? ` (${item.uploadedPhotoIds.length} uploaded)` : ''} · Attempts: {item.attempts}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 break-all">
+                      Key: {item.clientRequestId} · GPS: {item.report.gpsStatus}
+                    </div>
+                    {item.lastError && (
+                      <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5 mt-1">
+                        Sync error: {item.lastError}
+                      </div>
+                    )}
                   </div>
-                )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!isOnline || isSyncingQueue}
+                      onClick={() => void syncOfflineQueue(item.localId)}
+                      className="min-h-[44px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 text-xs font-medium bg-amber-700 text-white rounded-lg hover:bg-amber-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      {item.syncState === 'Sync failed' ? 'Retry' : 'Sync Now'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDropId(item.localId)}
+                      className="min-h-[40px] p-2 text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+                      aria-label="Discard queued report"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {syncedItems.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-emerald-800 inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Synced &amp; Locked ({syncedItems.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={clearSyncedFromOfflineQueue}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                >
+                  Clear Synced to Free Storage
+                </button>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={!isOnline || isSyncingQueue}
-                  onClick={() => syncOfflineQueue(item.localId)}
-                  className="min-h-[44px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 text-xs font-medium bg-amber-700 text-white rounded-lg hover:bg-amber-800 disabled:opacity-50 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  {item.syncState === 'Sync failed' ? 'Retry' : 'Sync Now'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDropId(item.localId)}
-                  className="min-h-[40px] p-2 text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
-                  aria-label="Discard queued report"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+              <div className="bg-emerald-50/40 border border-emerald-200 rounded-lg divide-y divide-emerald-200/70">
+                {syncedItems.map((item) => (
+                  <div key={item.localId} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-xs text-slate-900">{item.report.siteName}</span>
+                        <StatusTag label="Synced" />
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 font-mono">
+                        {item.clientRequestId} · {item.photos.length} photo(s)
+                        {item.syncedAt ? ` · ${item.syncedAt.slice(0, 19).replace('T', ' ')} UTC` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeFromOfflineQueue(item.localId)}
+                      className="text-[11px] font-medium text-slate-600 hover:text-slate-900 px-2.5 py-1 border border-slate-300 bg-white rounded-lg cursor-pointer self-start sm:self-center"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
-          ))}
+          )}
         </div>
       )}
 

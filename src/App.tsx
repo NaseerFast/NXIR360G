@@ -193,9 +193,9 @@ function WorkspaceShell() {
       <div className="min-h-screen bg-[#f5f7fa] flex items-center justify-center">
         <div className="text-center space-y-2">
           <div className="w-10 h-10 rounded-lg bg-slate-900 text-white font-display font-bold flex items-center justify-center mx-auto">
-            NX
+            NG
           </div>
-          <div className="text-sm text-slate-600">Loading NXIR360 Connect...</div>
+          <div className="text-sm text-slate-600">Loading NG3GRIDX...</div>
         </div>
       </div>
     );
@@ -218,7 +218,9 @@ function WorkspaceShell() {
     );
   }
 
-  const pendingSyncCount = offlineQueue.filter((q) => q.syncState !== 'Draft').length;
+  const pendingSyncCount = offlineQueue.filter(
+    (q) => q.syncState !== 'Draft' && q.syncState !== 'Synced'
+  ).length;
   const draftCount = offlineQueue.filter((q) => q.syncState === 'Draft').length;
   const awaitingReviewCount = fieldReports.filter(
     (r) => r.submissionStatus === 'Submitted' || r.submissionStatus === 'Under review'
@@ -300,10 +302,10 @@ function WorkspaceShell() {
           className="flex items-center gap-2.5 text-left cursor-pointer"
         >
           <div className="w-7 h-7 rounded bg-amber-600 text-white font-display font-bold text-xs flex items-center justify-center shrink-0">
-            NX
+            NG
           </div>
           <span className="font-display font-bold text-white text-sm tracking-tight whitespace-nowrap">
-            NXIR360 Connect
+            NG3GRIDX
           </span>
         </button>
         <button

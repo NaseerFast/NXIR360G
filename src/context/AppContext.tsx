@@ -48,6 +48,7 @@ import { buildDemoSeedBundle, GOV_TENANT_ID } from '../data/demoSeedData';
 import { useTenant } from './TenantContext';
 import { laragonMysqlService } from '../services/laragonMysqlService';
 import {
+  clearSyncedQueueItems,
   getSimulatedOffline,
   loadOfflineQueue,
   removeQueueItem,
@@ -137,7 +138,11 @@ interface AppContextValue {
   isSyncingQueue: boolean;
   saveOfflineDraftOrQueue: (item: OfflineQueueItem) => void;
   removeFromOfflineQueue: (localId: string) => void;
-  syncOfflineQueue: (onlyLocalId?: string) => Promise<{ synced: number; failed: number }>;
+  clearSyncedFromOfflineQueue: () => void;
+  syncOfflineQueue: (
+    onlyLocalId?: string,
+    opts?: { retryFailedOnly?: boolean }
+  ) => Promise<{ synced: number; failed: number; skipped: number }>;
 
   // Auth & Seed
   signInWithLaragon: (creds: { email: string; password: string }) => Promise<boolean>;
@@ -163,8 +168,13 @@ interface AppContextValue {
   updateActivity: (id: string, data: Partial<Activity>) => Promise<void>;
   submitFieldReport: (
     reportData: Omit<FieldReport, 'id'>,
-    photos: OfflineQueueItem['photos']
-  ) => Promise<{ id: string; duplicate?: boolean }>;
+    photos: OfflineQueueItem['photos'],
+    options?: {
+      knownReportId?: string;
+      alreadyUploadedPhotoIds?: string[];
+      onPhotoUploaded?: (photoId: string, reportId: string) => void;
+    }
+  ) => Promise<{ id: string; duplicate?: boolean; uploadedPhotoIds?: string[] }>;
   reviewFieldReport: (
     reportId: string,
     status: FieldReport['submissionStatus'],
@@ -433,11 +443,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const newProfile: UserProfile = {
             uid: user.uid,
             tenantId: GOV_TENANT_ID,
-            name: user.displayName || user.email?.split('@')[0] || 'NXIR360 User',
+            name: user.displayName || user.email?.split('@')[0] || 'NG3GRIDX User',
             email: user.email || '',
             role: isBootstrap ? 'Administrator' : 'Site Engineer',
             platformRole: isBootstrap ? 'Master Admin' : 'None',
-            organisation: 'NXIR360 Infrastructure Ltd',
+            organisation: 'NG3GRIDX Infrastructure Ltd',
             accountStatus: 'Active',
             assignedProjectIds: [],
             lastLoginAt: nowIso,
@@ -485,7 +495,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 name: existing.name,
                 role: 'Administrator',
                 platformRole: 'Master Admin',
-                organisation: existing.organisation || 'NXIR360 Infrastructure Ltd',
+                organisation: existing.organisation || 'NG3GRIDX Infrastructure Ltd',
                 accountStatus: 'Active',
                 assignedProjectIds: existing.assignedProjectIds || [],
                 updatedAt: nowIso,
@@ -849,14 +859,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await setDoc(doc(db, 'auditLogs', logId), entry);
         }
         setAuditLogs((prev) => [entry, ...prev].slice(0, 250));
-        void laragonMysqlService.logAuditEvent(activeTenantId, {
-          actorEmail: profile.email,
-          actorRole: profile.role,
-          action,
-          entityType: recordType,
-          entityId: recordId,
-          details: { previousValue: entry.previousValue, newValue: entry.newValue, userName: profile.name },
-        });
+        void laragonMysqlService
+          .logAuditEvent(activeTenantId, {
+            actorEmail: profile.email,
+            actorRole: profile.role,
+            action,
+            entityType: recordType,
+            entityId: recordId,
+            details: { previousValue: entry.previousValue, newValue: entry.newValue, userName: profile.name },
+          })
+          .catch(() => {});
       } catch (err) {
         console.warn('Audit log write skipped:', err);
       }
@@ -946,7 +958,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // ignore storage restrictions
       }
-      notify('success', 'Signed in to NXIR360 Connect.');
+      notify('success', 'Signed in to NG3GRIDX.');
     } catch (err: unknown) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -1307,6 +1319,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           contractValue: record.contractValue,
         });
         if (authProvider === 'laragon') await syncFn;
+        else void syncFn.catch(() => {});
         await addAuditLog('Created Project', 'Project', id, '', `${record.code} — ${record.name}`);
         notify('success', `Project ${record.code} created in ${activeTenant.shortName}.`);
         return id;
@@ -1344,6 +1357,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           contractValue: merged.contractValue,
         });
         if (authProvider === 'laragon') await syncFn;
+        else void syncFn.catch(() => {});
         await addAuditLog('Updated Project', 'Project', id, prev.status, merged.status);
         notify('success', 'Project updated.');
       } catch (err) {
@@ -1427,34 +1441,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [activities, addAuditLog, notify]
   );
 
+  const buildSafeDocId = (prefix: string, raw: string): string => {
+    const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_').slice(0, 120 - prefix.length - 1);
+    return `${prefix}_${cleaned || makeId('id')}`.slice(0, 128);
+  };
+
   const submitFieldReport = useCallback(
-    async (reportData: Omit<FieldReport, 'id'>, photos: OfflineQueueItem['photos']) => {
+    async (
+      reportData: Omit<FieldReport, 'id'>,
+      photos: OfflineQueueItem['photos'],
+      options?: {
+        knownReportId?: string;
+        alreadyUploadedPhotoIds?: string[];
+        onPhotoUploaded?: (photoId: string, reportId: string) => void;
+      }
+    ) => {
       if (!currentUserId || !profile) throw new Error('Not signed in');
 
-      // Duplicate submission guard via clientRequestId
+      const deterministicId = reportData.clientRequestId
+        ? buildSafeDocId('rep', reportData.clientRequestId)
+        : makeId('rep');
+      let targetReportId = options?.knownReportId || deterministicId;
+      let reportAlreadyExists = false;
+      let existingRecord: FieldReport | null = null;
+
+      // Duplicate submission guard via deterministic ID + clientRequestId lookup
       if (reportData.clientRequestId) {
         const dupLocal = fieldReports.find(
           (r) => r.clientRequestId === reportData.clientRequestId
         );
         if (dupLocal) {
-          return { id: dupLocal.id, duplicate: true };
-        }
-        const dupSnap = await getDocs(
-          query(
-            collection(db, 'fieldReports'),
-            where('tenantId', '==', activeTenantId),
-            where('clientRequestId', '==', reportData.clientRequestId),
-            limit(1)
-          )
-        );
-        if (!dupSnap.empty) {
-          return { id: dupSnap.docs[0].id, duplicate: true };
+          reportAlreadyExists = true;
+          targetReportId = dupLocal.id;
+          existingRecord = dupLocal;
+        } else {
+          const directSnap = await getDoc(doc(db, 'fieldReports', targetReportId));
+          if (directSnap.exists()) {
+            reportAlreadyExists = true;
+            existingRecord = { ...(directSnap.data() as Omit<FieldReport, 'id'>), id: directSnap.id };
+          } else {
+            const dupSnap = await getDocs(
+              query(
+                collection(db, 'fieldReports'),
+                where('tenantId', '==', activeTenantId),
+                where('clientRequestId', '==', reportData.clientRequestId),
+                limit(1)
+              )
+            );
+            if (!dupSnap.empty) {
+              reportAlreadyExists = true;
+              targetReportId = dupSnap.docs[0].id;
+              existingRecord = {
+                ...(dupSnap.docs[0].data() as Omit<FieldReport, 'id'>),
+                id: dupSnap.docs[0].id,
+              };
+            }
+          }
         }
       }
 
-      const id = makeId('rep');
+      const id = targetReportId;
       const nowIso = new Date().toISOString();
-      const record: FieldReport = {
+      const record: FieldReport = existingRecord || {
         ...reportData,
         id,
         tenantId: activeTenantId,
@@ -1467,38 +1515,63 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updatedAt: nowIso,
       };
 
+      const uploadedIds = new Set<string>(options?.alreadyUploadedPhotoIds || []);
+
       try {
-        await setDoc(doc(db, 'fieldReports', id), record);
-        // Update site lastReportDate if submitted
-        if (record.submissionStatus !== 'Draft') {
-          const site = sites.find((s) => s.id === record.siteId);
-          if (site) {
-            await updateDoc(doc(db, 'sites', site.id), {
-              lastReportDate: record.reportDate,
-              updatedAt: nowIso,
-            });
-            setSites((list) =>
-              list.map((s) => (s.id === site.id ? { ...s, lastReportDate: record.reportDate } : s))
-            );
+        if (!reportAlreadyExists) {
+          await setDoc(doc(db, 'fieldReports', id), record);
+          // Update site lastReportDate if submitted
+          if (record.submissionStatus !== 'Draft') {
+            const site = sites.find((s) => s.id === record.siteId);
+            if (site) {
+              await updateDoc(doc(db, 'sites', site.id), {
+                lastReportDate: record.reportDate,
+                updatedAt: nowIso,
+              });
+              setSites((list) =>
+                list.map((s) => (s.id === site.id ? { ...s, lastReportDate: record.reportDate } : s))
+              );
+            }
+            void laragonMysqlService
+              .syncFieldReport(activeTenantId, {
+                id: record.id,
+                clientRequestId: record.clientRequestId || record.id,
+                projectId: record.projectId,
+                siteId: record.siteId,
+                submittedBy: record.reporterName,
+                role: profile.role,
+                weather: record.weather,
+                latitude: record.gpsLat ?? undefined,
+                longitude: record.gpsLng ?? undefined,
+                reviewStatus: record.submissionStatus === 'Verified' ? 'Verified' : 'Pending',
+                submittedAt: record.submittedAt || record.createdAt,
+              })
+              .catch(() => {});
           }
-          void laragonMysqlService.syncFieldReport(activeTenantId, {
-            id: record.id,
-            clientRequestId: record.clientRequestId || record.id,
-            projectId: record.projectId,
-            siteId: record.siteId,
-            submittedBy: record.reporterName,
-            role: profile.role,
-            weather: record.weather,
-            latitude: record.gpsLat ?? undefined,
-            longitude: record.gpsLng ?? undefined,
-            reviewStatus: record.submissionStatus === 'Verified' ? 'Verified' : 'Pending',
-            submittedAt: record.submittedAt || record.createdAt,
-          });
         }
-        // Create linked Evidence records
+
+        // Create linked Evidence records with deterministic IDs so partial retries
+        // resume missing photos without duplicating or failing update rules.
         const newEvidence: Evidence[] = [];
         for (const p of photos) {
-          const evId = makeId('ev');
+          if (uploadedIds.has(p.id)) continue;
+          const evId = buildSafeDocId('ev', `${id}_${p.id}`);
+
+          if (reportAlreadyExists) {
+            const alreadyLocal = evidence.some((e) => e.id === evId);
+            if (alreadyLocal) {
+              uploadedIds.add(p.id);
+              options?.onPhotoUploaded?.(p.id, id);
+              continue;
+            }
+            const evSnap = await getDoc(doc(db, 'evidence', evId));
+            if (evSnap.exists()) {
+              uploadedIds.add(p.id);
+              options?.onPhotoUploaded?.(p.id, id);
+              continue;
+            }
+          }
+
           const ev: Evidence = {
             id: evId,
             tenantId: activeTenantId,
@@ -1521,11 +1594,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             createdAt: nowIso,
           };
           await setDoc(doc(db, 'evidence', evId), ev);
+          uploadedIds.add(p.id);
+          options?.onPhotoUploaded?.(p.id, id);
           newEvidence.push(ev);
         }
 
-        // Update linked activity progress to Pending Verification if submitted
-        if (record.submissionStatus === 'Submitted' && record.activityProgressList?.length) {
+        // Update linked activity progress to Pending Verification if newly submitted
+        if (!reportAlreadyExists && record.submissionStatus === 'Submitted' && record.activityProgressList?.length) {
           for (const upd of record.activityProgressList) {
             const act = activities.find((a) => a.id === upd.activityId);
             if (act && upd.reportedProgress !== act.actualProgress) {
@@ -1544,21 +1619,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        setFieldReports((prev) => [record, ...prev]);
-        if (newEvidence.length) setEvidence((prev) => [...newEvidence, ...prev]);
-        await addAuditLog(
-          record.submissionStatus === 'Draft' ? 'Saved Field Report Draft' : 'Submitted Field Report',
-          'FieldReport',
+        if (!reportAlreadyExists) {
+          setFieldReports((prev) => (prev.some((r) => r.id === id) ? prev : [record, ...prev]));
+        }
+        if (newEvidence.length) {
+          setEvidence((prev) => {
+            const existingIds = new Set(prev.map((e) => e.id));
+            const uniqueNew = newEvidence.filter((e) => !existingIds.has(e.id));
+            return uniqueNew.length ? [...uniqueNew, ...prev] : prev;
+          });
+        }
+        if (!reportAlreadyExists) {
+          await addAuditLog(
+            record.submissionStatus === 'Draft' ? 'Saved Field Report Draft' : 'Submitted Field Report',
+            'FieldReport',
+            id,
+            '',
+            `${record.siteName} (${record.reportDate}) · ${photos.length} photo(s)`
+          );
+        }
+        return {
           id,
-          '',
-          `${record.siteName} (${record.reportDate}) · ${photos.length} photo(s)`
-        );
-        return { id };
+          duplicate: reportAlreadyExists && newEvidence.length === 0,
+          uploadedPhotoIds: Array.from(uploadedIds),
+        };
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `fieldReports/${id}`);
       }
     },
-    [currentUserId, profile, activeTenantId, fieldReports, sites, activities, addAuditLog]
+    [currentUserId, profile, activeTenantId, fieldReports, evidence, sites, activities, addAuditLog]
   );
 
   const reviewFieldReport = useCallback(
@@ -1586,26 +1675,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await setDoc(doc(db, 'fieldReports', reportId), updated);
         setFieldReports((list) => list.map((r) => (r.id === reportId ? updated : r)));
 
-        void laragonMysqlService.syncFieldReport(updated.tenantId || activeTenantId, {
-          id: updated.id,
-          clientRequestId: updated.clientRequestId || updated.id,
-          projectId: updated.projectId,
-          siteId: updated.siteId,
-          submittedBy: updated.reporterName,
-          role: profile.role,
-          weather: updated.weather,
-          latitude: updated.gpsLat ?? undefined,
-          longitude: updated.gpsLng ?? undefined,
-          reviewStatus:
-            status === 'Verified'
-              ? 'Verified'
-              : status === 'Rejected'
-              ? 'Rejected'
-              : status === 'Requires clarification'
-              ? 'Clarification'
-              : 'Pending',
-          submittedAt: updated.submittedAt || updated.createdAt,
-        });
+        void laragonMysqlService
+          .syncFieldReport(updated.tenantId || activeTenantId, {
+            id: updated.id,
+            clientRequestId: updated.clientRequestId || updated.id,
+            projectId: updated.projectId,
+            siteId: updated.siteId,
+            submittedBy: updated.reporterName,
+            role: profile.role,
+            weather: updated.weather,
+            latitude: updated.gpsLat ?? undefined,
+            longitude: updated.gpsLng ?? undefined,
+            reviewStatus:
+              status === 'Verified'
+                ? 'Verified'
+                : status === 'Rejected'
+                ? 'Rejected'
+                : status === 'Requires clarification'
+                ? 'Clarification'
+                : 'Pending',
+            submittedAt: updated.submittedAt || updated.createdAt,
+          })
+          .catch(() => {});
 
         // Sync linked activity verification status when report verified/rejected
         const targetActId = linkedActivityId ?? prev.linkedActivityId;
@@ -1836,6 +1927,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           status: record.paymentStatus,
         });
         if (authProvider === 'laragon') await syncFn;
+        else void syncFn.catch(() => {});
         await addAuditLog('Added Payment Entry', 'PaymentCertificate', id, '', record.certificateNumber);
         notify('success', `Entry ${record.certificateNumber} recorded.`);
         return id;
@@ -1865,6 +1957,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           status: merged.paymentStatus,
         });
         if (authProvider === 'laragon') await syncFn;
+        else void syncFn.catch(() => {});
         await addAuditLog('Updated Payment Entry', 'PaymentCertificate', id, prev.paymentStatus, merged.paymentStatus);
         notify('success', 'Payment entry updated.');
       } catch (err) {
@@ -1892,6 +1985,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           status: record.approvalStatus,
         });
         if (authProvider === 'laragon') await syncFn;
+        else void syncFn.catch(() => {});
         await addAuditLog('Added Variation', 'Variation', id, '', record.referenceNumber);
         notify('success', `Variation ${record.referenceNumber} logged.`);
         return id;
@@ -1921,6 +2015,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           status: merged.approvalStatus,
         });
         if (authProvider === 'laragon') await syncFn;
+        else void syncFn.catch(() => {});
         await addAuditLog('Updated Variation', 'Variation', id, prev.approvalStatus, merged.approvalStatus);
         notify('success', 'Variation updated.');
       } catch (err) {
@@ -2175,77 +2270,140 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setOfflineQueue(next);
   }, []);
 
+  const clearSyncedFromOfflineQueue = useCallback(() => {
+    const next = clearSyncedQueueItems();
+    setOfflineQueue(next);
+  }, []);
+
   const syncOfflineQueue = useCallback(
-    async (onlyLocalId?: string) => {
-      if (syncingRef.current || !currentUserId || !profile) return { synced: 0, failed: 0 };
+    async (onlyLocalId?: string, opts?: { retryFailedOnly?: boolean }) => {
+      if (syncingRef.current || !currentUserId || !profile) {
+        return { synced: 0, failed: 0, skipped: 0 };
+      }
       if (!isOnline) {
         notify('info', 'Offline mode active. Reports remain safely queued for sync.');
-        return { synced: 0, failed: 0 };
+        return { synced: 0, failed: 0, skipped: 0 };
       }
-      const candidates = offlineQueue.filter(
-        (item) =>
-          item.syncState !== 'Draft' &&
-          (!onlyLocalId || item.localId === onlyLocalId)
-      );
-      if (!candidates.length) return { synced: 0, failed: 0 };
+
+      // Always read the latest persisted queue to prevent stale-closure duplicate uploads
+      const freshQueue = loadOfflineQueue();
+      const candidates = freshQueue.filter((item) => {
+        if (item.syncState === 'Draft' || item.syncState === 'Synced' || item.syncState === 'Syncing') {
+          return false;
+        }
+        if (opts?.retryFailedOnly && item.syncState !== 'Sync failed') {
+          return false;
+        }
+        if (onlyLocalId && item.localId !== onlyLocalId) {
+          return false;
+        }
+        return true;
+      });
+      const skipped = freshQueue.filter(
+        (item) => item.syncState === 'Synced' && (!onlyLocalId || item.localId === onlyLocalId)
+      ).length;
+
+      if (!candidates.length) return { synced: 0, failed: 0, skipped };
 
       syncingRef.current = true;
       setIsSyncingQueue(true);
       let synced = 0;
       let failed = 0;
 
-      for (const item of candidates) {
-        const syncingItem: OfflineQueueItem = {
-          ...item,
-          syncState: 'Syncing',
-          attempts: item.attempts + 1,
-          lastError: undefined,
-        };
-        setOfflineQueue(upsertQueueItem(syncingItem));
-        try {
-          const res = await submitFieldReport(
-            {
-              ...item.report,
-              submissionStatus: 'Submitted',
-              syncStatus: 'Synced',
-              clientRequestId: item.clientRequestId,
-            },
-            item.photos
-          );
-          setOfflineQueue(removeQueueItem(item.localId));
-          synced += 1;
-          notify(
-            'success',
-            res.duplicate
-              ? `Duplicate avoided for "${item.report.siteName}" (${item.report.reportDate}).`
-              : `Synced field report for ${item.report.siteName}.`
-          );
-        } catch (err) {
-          failed += 1;
-          const errText = err instanceof Error ? err.message : 'Upload failed';
-          setOfflineQueue(
-            upsertQueueItem({
-              ...syncingItem,
+      try {
+        for (const item of candidates) {
+          let currentItem: OfflineQueueItem = {
+            ...item,
+            syncState: 'Syncing',
+            attempts: item.attempts + 1,
+            lastError: undefined,
+          };
+          const uploadedPhotoIds = new Set<string>(item.uploadedPhotoIds || []);
+          try {
+            setOfflineQueue(upsertQueueItem(currentItem));
+          } catch {
+            // Proceed even if storage is momentarily full so we can clear space after upload
+          }
+          try {
+            const res = await submitFieldReport(
+              {
+                ...item.report,
+                submissionStatus: 'Submitted',
+                syncStatus: 'Synced',
+                clientRequestId: item.clientRequestId,
+              },
+              item.photos,
+              {
+                knownReportId: item.serverReportId,
+                alreadyUploadedPhotoIds: Array.from(uploadedPhotoIds),
+                onPhotoUploaded: (photoId, reportId) => {
+                  uploadedPhotoIds.add(photoId);
+                  currentItem = {
+                    ...currentItem,
+                    serverReportId: reportId,
+                    uploadedPhotoIds: Array.from(uploadedPhotoIds),
+                  };
+                  try {
+                    setOfflineQueue(upsertQueueItem(currentItem));
+                  } catch {
+                    // non-fatal during active upload
+                  }
+                },
+              }
+            );
+            const syncedItem: OfflineQueueItem = {
+              ...currentItem,
+              syncState: 'Synced',
+              syncedAt: new Date().toISOString(),
+              serverReportId: res.id,
+              uploadedPhotoIds: res.uploadedPhotoIds || Array.from(uploadedPhotoIds),
+              lastError: undefined,
+            };
+            try {
+              setOfflineQueue(upsertQueueItem(syncedItem));
+            } catch {
+              // If storage quota prevented updating the item with photo payloads, remove the synced duplicate
+              setOfflineQueue(removeQueueItem(item.localId));
+            }
+            synced += 1;
+            notify(
+              'success',
+              res.duplicate
+                ? `Duplicate avoided for "${item.report.siteName}" (${item.report.reportDate}).`
+                : `Synced field report for ${item.report.siteName}.`
+            );
+          } catch (err) {
+            failed += 1;
+            const errText = err instanceof Error ? err.message : 'Upload failed';
+            const failedItem: OfflineQueueItem = {
+              ...currentItem,
               syncState: 'Sync failed',
               lastError: errText,
-            })
-          );
+            };
+            try {
+              setOfflineQueue(upsertQueueItem(failedItem));
+            } catch {
+              setOfflineQueue((prev) =>
+                prev.map((q) => (q.localId === item.localId ? failedItem : q))
+              );
+            }
+          }
         }
+      } finally {
+        syncingRef.current = false;
+        setIsSyncingQueue(false);
       }
-
-      syncingRef.current = false;
-      setIsSyncingQueue(false);
-      return { synced, failed };
+      return { synced, failed, skipped };
     },
-    [currentUserId, profile, isOnline, offlineQueue, submitFieldReport, notify]
+    [currentUserId, profile, isOnline, submitFieldReport, notify]
   );
 
   // Auto-sync when connectivity returns
   useEffect(() => {
     if (isOnline && currentUserId && profile) {
-      const hasPending = offlineQueue.some((x) => x.syncState === 'Pending sync');
+      const hasPending = loadOfflineQueue().some((x) => x.syncState === 'Pending sync');
       if (hasPending) {
-        syncOfflineQueue();
+        void syncOfflineQueue();
       }
     }
     // intentionally trigger only when connectivity flips online
@@ -2321,6 +2479,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isSyncingQueue,
     saveOfflineDraftOrQueue,
     removeFromOfflineQueue,
+    clearSyncedFromOfflineQueue,
     syncOfflineQueue,
     signInWithLaragon,
     registerWithLaragon,

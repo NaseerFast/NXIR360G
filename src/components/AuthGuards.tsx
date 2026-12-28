@@ -40,7 +40,7 @@ export function AccountStatusGate({
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
             {isSuspended
-              ? 'Your access to NXIR360 Connect has been suspended by a workspace Administrator. Contact your organisation administrator to restore access.'
+              ? 'Your access to NG3GRIDX has been suspended by a workspace Administrator. Contact your organisation administrator to restore access.'
               : 'Your account is currently awaiting Administrator approval before workspace data can be accessed.'}
           </p>
         </div>

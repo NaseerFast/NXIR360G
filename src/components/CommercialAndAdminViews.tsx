@@ -442,7 +442,7 @@ export function ReportsView() {
 
   const exportPortfolio = () => {
     exportToCsv(
-      `nxir360-${activeTenant.code.toLowerCase()}-portfolio-summary.csv`,
+      `ng3gridx-${activeTenant.code.toLowerCase()}-portfolio-summary.csv`,
       [terms.codeLabel, 'Project', terms.clientLabel, terms.regionUnitLabel, terms.subRegionUnitLabel, 'Status', 'Physical %', 'Planned %', 'Variance %', 'Financial %', 'Health Score', 'Health Level', 'Adjusted Value (NGN)', 'Main Alert Reason'],
       projects.map((p) => {
         const m = projectMetricsMap[p.id];
@@ -468,7 +468,7 @@ export function ReportsView() {
 
   const exportFieldReports = () => {
     exportToCsv(
-      'nxir360-field-reports.csv',
+      'ng3gridx-field-reports.csv',
       ['Date', 'Project', 'Site', 'Reporter', 'Weather', 'Labour', 'GPS Status', 'Submission Status', 'Activities'],
       fieldReports.map((r) => [
         r.reportDate,
@@ -486,7 +486,7 @@ export function ReportsView() {
 
   const exportRisksIssues = () => {
     exportToCsv(
-      'nxir360-risks-and-issues.csv',
+      'ng3gridx-risks-and-issues.csv',
       ['Type', 'Project', 'Priority / Score', 'Status', 'Owner', 'Due Date', 'Description'],
       [
         ...issues.map((i) => [

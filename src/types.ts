@@ -297,10 +297,13 @@ export interface OfflineQueueItem {
     gpsLng?: number;
     gpsAccuracy?: number;
   }[];
-  syncState: 'Draft' | 'Pending sync' | 'Syncing' | 'Sync failed';
+  syncState: 'Draft' | 'Pending sync' | 'Syncing' | 'Sync failed' | 'Synced';
   attempts: number;
   lastError?: string;
   savedAt: string;
+  syncedAt?: string;
+  serverReportId?: string;
+  uploadedPhotoIds?: string[];
 }
 
 export interface Evidence {

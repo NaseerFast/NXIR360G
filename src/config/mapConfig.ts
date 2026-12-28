@@ -50,7 +50,7 @@ export const ENGINEERING_VECTOR_STYLE_URL = 'https://tiles.openfreemap.org/style
  */
 export const SATELLITE_HYBRID_STYLE: StyleSpecification = {
   version: 8,
-  name: 'NXIR360 Satellite Hybrid',
+  name: 'NG3GRIDX Satellite Hybrid',
   glyphs: OPENFREEMAP_GLYPHS_URL,
   sources: {
     'esri-world-imagery': {
@@ -213,7 +213,7 @@ export function resolveMapStyle(
       const normalized = customUrl.startsWith('pmtiles://') ? customUrl : `pmtiles://${customUrl}`;
       return {
         version: 8,
-        name: 'NXIR360 Offline PMTiles',
+        name: 'NG3GRIDX Offline PMTiles',
         glyphs: OPENFREEMAP_GLYPHS_URL,
         sources: {
           protomaps: {

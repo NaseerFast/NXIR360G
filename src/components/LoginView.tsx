@@ -105,10 +105,10 @@ export function LoginView() {
         <div className="relative z-10 p-6 sm:p-10 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-amber-600 text-white font-display font-bold text-sm flex items-center justify-center">
-              NX
+              NG
             </div>
             <span className="text-xl font-display font-bold text-white tracking-tight">
-              NXIR360 Connect
+              NG3GRIDX
             </span>
           </div>
           <span className="text-xs text-slate-200 font-mono">Infrastructure Delivery OS</span>

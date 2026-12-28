@@ -2,11 +2,53 @@
 
 export type BridgeConnectionMode = 'CONNECTED_LIVE' | 'PREVIEW_FALLBACK';
 
+export interface MirrorErrorEntry {
+  route: string;
+  timestamp: string;
+  message: string;
+}
+
+export interface MirrorModuleDescriptor {
+  route: 'tenants' | 'projects' | 'field-reports' | 'commercial' | 'audit-logs';
+  label: string;
+  direction: string;
+}
+
+export const SYNCED_MIRROR_MODULES: readonly MirrorModuleDescriptor[] = [
+  { route: 'tenants', label: 'Tenants', direction: 'Demo seed mirror (MySQL read on email login)' },
+  { route: 'projects', label: 'Projects', direction: 'Firestore → MySQL on create/update (no deletes)' },
+  { route: 'field-reports', label: 'Field Reports', direction: 'Firestore → MySQL on submit/review (metadata)' },
+  { route: 'commercial', label: 'Commercial (IPCs & Variations)', direction: 'Firestore → MySQL on create/update' },
+  { route: 'audit-logs', label: 'Audit Logs', direction: 'Firestore → MySQL append-only mirror' },
+] as const;
+
+export const FIRESTORE_ONLY_MODULES: readonly string[] = [
+  'Sites',
+  'Weighted Activities',
+  'Evidence Photos',
+  'Risks',
+  'Issues',
+  'Inspections',
+  'Consultant Instructions',
+  'Documents',
+  'Users & Team Directory',
+  'System Settings',
+  'Project Deletions',
+  'Master Admin Tenant CRUD',
+] as const;
+
 export interface BridgeStatus {
   mode: BridgeConnectionMode;
   endpointUrl: string;
   lastCheckedAt: string;
   message: string;
+  primarySourceOfTruth: 'Cloud Firestore';
+  mirrorDirection: 'One-way (Firestore → MySQL)';
+  lastMirrorSuccessAt: string | null;
+  mirrorErrorCount: number;
+  lastMirrorError: string | null;
+  lastMirrorErrorAt: string | null;
+  recentMirrorErrors: MirrorErrorEntry[];
 }
 
 export interface TenantPayload {
@@ -126,7 +168,60 @@ class LaragonMysqlService {
     endpointUrl: this.getEndpointUrl(),
     lastCheckedAt: new Date().toISOString(),
     message: 'Initializing MySQL bridge...',
+    primarySourceOfTruth: 'Cloud Firestore',
+    mirrorDirection: 'One-way (Firestore → MySQL)',
+    lastMirrorSuccessAt: null,
+    mirrorErrorCount: 0,
+    lastMirrorError: null,
+    lastMirrorErrorAt: null,
+    recentMirrorErrors: [],
   };
+
+  private emitStatus(): void {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent<BridgeStatus>('nxir360-mysql-status', {
+        detail: { ...this.currentStatus, recentMirrorErrors: [...this.currentStatus.recentMirrorErrors] },
+      })
+    );
+  }
+
+  private recordMirrorSuccess(): void {
+    this.currentStatus = {
+      ...this.currentStatus,
+      lastMirrorSuccessAt: new Date().toISOString(),
+    };
+    this.emitStatus();
+  }
+
+  private recordMirrorError(route: string, err: unknown, switchToFallback = false): void {
+    const timestamp = new Date().toISOString();
+    const message = err instanceof Error ? err.message : String(err || 'Unknown mirror error');
+    const recent = [{ route, timestamp, message }, ...this.currentStatus.recentMirrorErrors].slice(0, 10);
+    this.currentStatus = {
+      ...this.currentStatus,
+      mode: switchToFallback ? 'PREVIEW_FALLBACK' : this.currentStatus.mode,
+      mirrorErrorCount: this.currentStatus.mirrorErrorCount + 1,
+      lastMirrorError: `[${route}] ${message}`,
+      lastMirrorErrorAt: timestamp,
+      recentMirrorErrors: recent,
+      message: switchToFallback
+        ? `Preview / Offline Fallback (${message})`
+        : this.currentStatus.message,
+    };
+    this.emitStatus();
+  }
+
+  public clearMirrorErrors(): void {
+    this.currentStatus = {
+      ...this.currentStatus,
+      mirrorErrorCount: 0,
+      lastMirrorError: null,
+      lastMirrorErrorAt: null,
+      recentMirrorErrors: [],
+    };
+    this.emitStatus();
+  }
 
   public hasAuthToken(): boolean {
     return Boolean(this.authToken);
@@ -170,7 +265,10 @@ class LaragonMysqlService {
   }
 
   public getStatus(): BridgeStatus {
-    return this.currentStatus;
+    return {
+      ...this.currentStatus,
+      recentMirrorErrors: [...this.currentStatus.recentMirrorErrors],
+    };
   }
 
   /**
@@ -306,18 +404,20 @@ class LaragonMysqlService {
         name: payload.name.trim(),
         email: payload.email.trim().toLowerCase(),
         password: payload.password,
-        organisation: payload.organisation?.trim() || 'NXIR360 Infrastructure Ltd',
+        organisation: payload.organisation?.trim() || 'NG3GRIDX Infrastructure Ltd',
         tenantId: payload.tenantId || 'tenant-gov-ng',
       },
     });
     if (result.ok && result.token) {
       this.authToken = result.token;
       this.currentStatus = {
+        ...this.currentStatus,
         mode: 'CONNECTED_LIVE',
         endpointUrl: this.getEndpointUrl(),
         lastCheckedAt: new Date().toISOString(),
         message: 'Connected to Laragon MySQL',
       };
+      this.emitStatus();
     }
     return result;
   }
@@ -336,11 +436,13 @@ class LaragonMysqlService {
     if (result.ok && result.token) {
       this.authToken = result.token;
       this.currentStatus = {
+        ...this.currentStatus,
         mode: 'CONNECTED_LIVE',
         endpointUrl: this.getEndpointUrl(),
         lastCheckedAt: new Date().toISOString(),
         message: 'Connected to Laragon MySQL',
       };
+      this.emitStatus();
     }
     return result;
   }
@@ -372,12 +474,14 @@ class LaragonMysqlService {
 
     if (this.isBlockedMixedContent(endpointUrl)) {
       this.currentStatus = {
+        ...this.currentStatus,
         mode: 'PREVIEW_FALLBACK',
         endpointUrl,
         lastCheckedAt: now,
-        message: 'Cloud Preview Mode (Provide an HTTPS tunnel URL to reach local Laragon)',
+        message: 'Preview / Offline Fallback (HTTPS sandbox cannot reach local http:// Laragon URL)',
       };
-      return this.currentStatus;
+      this.emitStatus();
+      return this.getStatus();
     }
 
     const controller = new AbortController();
@@ -395,43 +499,50 @@ class LaragonMysqlService {
       const text = await res.text();
       if (text.includes('ERR_NGROK_6024')) {
         this.currentStatus = {
+          ...this.currentStatus,
           mode: 'PREVIEW_FALLBACK',
           endpointUrl,
           lastCheckedAt: now,
           message: 'Blocked by ngrok browser warning — ensure api.php allows ngrok-skip-browser-warning header',
         };
-        return this.currentStatus;
+        this.emitStatus();
+        return this.getStatus();
       }
 
       const json = JSON.parse(text);
 
       if (json?.ok) {
         this.currentStatus = {
+          ...this.currentStatus,
           mode: 'CONNECTED_LIVE',
           endpointUrl,
           lastCheckedAt: now,
           message: 'Connected to Laragon MySQL',
         };
-        return this.currentStatus;
+        this.emitStatus();
+        return this.getStatus();
       }
       throw new Error('Invalid health payload');
     } catch {
       clearTimeout(timeoutId);
       const isNgrok = isNgrokUrl(endpointUrl);
       this.currentStatus = {
+        ...this.currentStatus,
         mode: 'PREVIEW_FALLBACK',
         endpointUrl,
         lastCheckedAt: now,
         message: isNgrok
-          ? 'Simulated Local Ledger (ngrok unreachable or CORS header missing ngrok-skip-browser-warning)'
-          : 'Simulated Local Ledger (Laragon unreachable)',
+          ? 'Preview / Offline Fallback (ngrok unreachable or CORS header missing)'
+          : 'Preview / Offline Fallback (Laragon MySQL unreachable)',
       };
-      return this.currentStatus;
+      this.emitStatus();
+      return this.getStatus();
     }
   }
 
   /**
-   * Internal request wrapper with automatic localStorage fallback
+   * Internal request wrapper with automatic non-blocking fallback.
+   * Never throws for mirror operations so failed MySQL calls cannot block or corrupt primary Firestore writes.
    */
   private async request<T>(
     route: string,
@@ -440,31 +551,39 @@ class LaragonMysqlService {
       tenantId?: string;
       body?: unknown;
     } = {}
-  ): Promise<{ ok: boolean; data?: T; source: 'MYSQL_LIVE' | 'LOCAL_FALLBACK' }> {
+  ): Promise<{ ok: boolean; data?: T; source: 'MYSQL_LIVE' | 'LOCAL_FALLBACK'; error?: string }> {
     const { method = 'GET', tenantId, body } = options;
     const endpointUrl = this.getEndpointUrl();
 
     if (this.currentStatus.mode === 'CONNECTED_LIVE' && !this.isBlockedMixedContent(endpointUrl)) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
       try {
-        const headers = this.buildHeaders(endpointUrl, tenantId, true);
-
+        const headers = this.buildHeaders(endpointUrl, tenantId, method === 'POST');
         const res = await fetch(`${endpointUrl}?route=${encodeURIComponent(route)}`, {
           method,
           headers,
           body: body ? JSON.stringify(body) : undefined,
+          signal: controller.signal,
         });
+        clearTimeout(timeoutId);
 
         const json = await res.json();
-        if (res.ok && json.ok) {
+        if (res.ok && json?.ok) {
+          if (method === 'POST') {
+            this.recordMirrorSuccess();
+          }
           return { ok: true, data: json.data as T, source: 'MYSQL_LIVE' };
         }
-      } catch {
-        // Drop to fallback if connection drops mid-session
-        this.currentStatus.mode = 'PREVIEW_FALLBACK';
+        const errMsg = json?.error || `HTTP ${res.status}`;
+        this.recordMirrorError(route, errMsg, false);
+      } catch (err) {
+        clearTimeout(timeoutId);
+        // Drop to fallback without throwing so primary Firestore writes are never blocked
+        this.recordMirrorError(route, err, true);
       }
     }
 
-    // Fallback ledger stored safely in localStorage per tenant & route
     return this.handleFallbackStorage<T>(route, method, tenantId || 'global', body);
   }
 
@@ -473,36 +592,51 @@ class LaragonMysqlService {
     method: 'GET' | 'POST',
     tenantId: string,
     body?: unknown
-  ): { ok: boolean; data?: T; source: 'LOCAL_FALLBACK' } {
+  ): { ok: boolean; data?: T; source: 'LOCAL_FALLBACK'; error?: string } {
     if (typeof window === 'undefined') return { ok: true, source: 'LOCAL_FALLBACK' };
 
-    const raw = localStorage.getItem(STORAGE_KEYS.FALLBACK_STORE);
-    const store: Record<string, Record<string, unknown[]>> = raw ? JSON.parse(raw) : {};
-    store[tenantId] = store[tenantId] || {};
-    store[tenantId][route] = store[tenantId][route] || [];
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.FALLBACK_STORE);
+      const store: Record<string, Record<string, unknown[]>> = raw ? JSON.parse(raw) : {};
+      store[tenantId] = store[tenantId] || {};
+      store[tenantId][route] = Array.isArray(store[tenantId][route]) ? store[tenantId][route] : [];
 
-    if (method === 'GET') {
-      return {
-        ok: true,
-        data: store[tenantId][route] as T,
-        source: 'LOCAL_FALLBACK',
-      };
-    }
-
-    if (method === 'POST' && body && typeof body === 'object') {
-      const record = body as { id?: string; syncedAt?: string };
-      const list = store[tenantId][route] as Array<{ id?: string; syncedAt?: string }>;
-      const existingIdx = record.id ? list.findIndex((item) => item.id === record.id) : -1;
-
-      if (existingIdx >= 0) {
-        list[existingIdx] = { ...list[existingIdx], ...record };
-      } else {
-        list.unshift({ ...record, syncedAt: new Date().toISOString() });
+      if (method === 'GET') {
+        return {
+          ok: true,
+          data: store[tenantId][route] as T,
+          source: 'LOCAL_FALLBACK',
+        };
       }
-      localStorage.setItem(STORAGE_KEYS.FALLBACK_STORE, JSON.stringify(store));
-    }
 
-    return { ok: true, source: 'LOCAL_FALLBACK' };
+      if (method === 'POST' && body && typeof body === 'object') {
+        const record = body as { id?: string; clientRequestId?: string; syncedAt?: string };
+        const list = store[tenantId][route] as Array<{ id?: string; clientRequestId?: string; syncedAt?: string }>;
+        const existingIdx = list.findIndex(
+          (item) =>
+            (record.id && item.id === record.id) ||
+            (record.clientRequestId && item.clientRequestId === record.clientRequestId)
+        );
+
+        if (existingIdx >= 0) {
+          list[existingIdx] = { ...list[existingIdx], ...record };
+        } else {
+          list.unshift({ ...record, syncedAt: new Date().toISOString() });
+        }
+        // Keep fallback ledger bounded to avoid crowding out offline photo drafts
+        if (list.length > 100) {
+          list.length = 100;
+        }
+        localStorage.setItem(STORAGE_KEYS.FALLBACK_STORE, JSON.stringify(store));
+      }
+
+      return { ok: true, source: 'LOCAL_FALLBACK' };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Fallback ledger write skipped';
+      // Log silently without throwing into primary Firestore write paths
+      console.warn(`[NG3GRIDX MySQL Bridge] Fallback skipped for ${route}:`, msg);
+      return { ok: false, source: 'LOCAL_FALLBACK', error: msg };
+    }
   }
 
   // --- Domain Methods matching api.php routes ---
