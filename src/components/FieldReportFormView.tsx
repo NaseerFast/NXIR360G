@@ -361,7 +361,7 @@ export function FieldReportFormView() {
       />
 
       {/* Stepper */}
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {stepLabels.map((label, idx) => {
           const n = idx + 1;
           const active = step === n;

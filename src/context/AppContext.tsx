@@ -82,8 +82,6 @@ interface AppContextValue {
   firebaseUser: FirebaseUser | null;
   profile: UserProfile | null;
   activeRole: UserRole;
-  setPreviewRole: (role: UserRole | null) => void;
-  previewRole: UserRole | null;
   loadingData: boolean;
   dataError: string | null;
   signingIn: boolean;
@@ -243,7 +241,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authProvider, setAuthProvider] = useState<'firebase' | 'laragon' | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [previewRole, setPreviewRole] = useState<UserRole | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -289,10 +286,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isPlatformUser = isPlatformStaffRole(activePlatformRole);
   const isMasterAdmin = activePlatformRole === 'Master Admin';
 
-  const activeRole: UserRole =
-    (profile?.role === 'Administrator' || isPlatformUser) && previewRole
-      ? previewRole
-      : profile?.role || 'Site Engineer';
+  const activeRole: UserRole = profile?.role || 'Site Engineer';
 
   // Scoped user admin list: platform staff see all orgs, tenant admins see only their own org
   const usersAdminList = useMemo(
@@ -422,7 +416,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!user) {
         if (authProviderRef.current !== 'laragon') {
           setProfile(null);
-          setPreviewRole(null);
           setAuthProvider(null);
         }
         setAuthReady(true);
@@ -1010,7 +1003,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setDocuments([]);
     setAuditLogs([]);
     setUsersAdminList([]);
-    setPreviewRole(null);
     setRoute('dashboard');
     if (reason) {
       setSessionNotice(reason);
@@ -2281,8 +2273,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     firebaseUser,
     profile,
     activeRole,
-    previewRole,
-    setPreviewRole,
     loadingData,
     dataError,
     signingIn,

@@ -312,7 +312,7 @@ export function ExecutiveDashboardView() {
             Reset
           </button>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2.5">
           <select value={stateFilter} onChange={(e) => { setStateFilter(e.target.value); setLgaFilter('ALL'); }} className="h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg" aria-label={`Filter by ${terms.regionUnitLabel}`}>
             <option value="ALL">{terms.stateLabelAll}</option>
             {states.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -346,7 +346,7 @@ export function ExecutiveDashboardView() {
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
         <KpiCard label="Total Projects" value={kpis.total} subtext={`${kpis.active} active · ${kpis.completed} completed`} onClick={() => navigate('projects')} />
         <KpiCard label="Healthy / On-Track" value={kpis.onTrack} tone="emerald" subtext={`Score ≥ ${settings.healthyMin}`} />
         <KpiCard label="At Risk (Attention)" value={kpis.atRisk} tone="amber" subtext={`Score ${settings.attentionMin}–${settings.healthyMin - 1}`} />
@@ -366,7 +366,7 @@ export function ExecutiveDashboardView() {
       ) : (
         <>
           {/* 6 Charts */}
-          <div className="grid lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4">
               <h3 className="text-sm font-semibold text-slate-900 mb-3">Projects by Status</h3>
               <div className="h-56">

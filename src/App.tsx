@@ -35,7 +35,7 @@ import {
   SessionTimerBadge,
   SessionWarningModal,
 } from './components/AuthGuards';
-import type { PageRoute, UserRole } from './types';
+import type { PageRoute } from './types';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoginView } from './components/LoginView';
 import { ExecutiveDashboardView } from './components/ExecutiveDashboardView';
@@ -112,8 +112,6 @@ function WorkspaceShell() {
     isAuthenticated,
     profile,
     activeRole,
-    previewRole,
-    setPreviewRole,
     route,
     navigate,
     loadingData,
@@ -326,23 +324,6 @@ function WorkspaceShell() {
       </nav>
 
       <div className="p-3 border-t border-slate-800 space-y-2.5 shrink-0">
-        {profile.role === 'Administrator' && (
-          <div>
-            <label className="block text-[10px] text-slate-400 mb-1">Role View</label>
-            <select
-              value={previewRole || profile.role}
-              onChange={(e) => {
-                const val = e.target.value as UserRole;
-                setPreviewRole(val === profile.role ? null : val);
-              }}
-              className="w-full h-8 px-2 text-xs bg-slate-800 text-slate-100 border border-slate-700 rounded"
-            >
-              {['Administrator', 'Executive', 'Project Manager', 'Site Engineer', 'Consultant', 'Finance'].map((r) => (
-                <option key={r} value={r}>{r}</option>
-              ))}
-            </select>
-          </div>
-        )}
         <SessionTimerBadge remainingSeconds={sessionRemainingSeconds} onExtend={extendSession} />
         <div className="flex items-center justify-between gap-2 pt-1">
           <div className="min-w-0">
@@ -411,7 +392,7 @@ function WorkspaceShell() {
                     setActiveTenantId(e.target.value);
                     navigate('dashboard', { projectId: null, siteId: null });
                   }}
-                  className="h-8 max-w-[200px] sm:max-w-[260px] px-2 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-500 cursor-pointer truncate"
+                  className="h-8 max-w-[140px] sm:max-w-[240px] md:max-w-[280px] px-2 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-500 cursor-pointer truncate"
                 >
                   {tenants.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -420,7 +401,7 @@ function WorkspaceShell() {
                   ))}
                 </select>
               ) : (
-                <span className="text-xs font-semibold text-slate-900 truncate max-w-[200px]">
+                <span className="text-xs font-semibold text-slate-900 truncate max-w-[130px] sm:max-w-[220px]">
                   {activeTenant.name}
                 </span>
               )}
@@ -485,7 +466,7 @@ function WorkspaceShell() {
         </header>
 
         {/* Main Workspace Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-[1440px] w-full mx-auto pb-20 lg:pb-10">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-7 max-w-[1440px] w-full mx-auto pb-20 lg:pb-10 overflow-x-hidden">
           {dataError && (
             <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-4 py-3 text-xs">
               {dataError}
@@ -548,7 +529,7 @@ function WorkspaceShell() {
       />
 
       {/* Toast Stack */}
-      <div className="fixed bottom-20 lg:bottom-5 right-4 z-50 space-y-2 max-w-sm w-full pointer-events-none">
+      <div className="fixed bottom-20 lg:bottom-5 left-4 right-4 sm:left-auto sm:right-4 z-50 space-y-2 sm:max-w-sm sm:w-full pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}

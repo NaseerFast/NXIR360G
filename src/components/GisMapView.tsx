@@ -715,7 +715,7 @@ export function GisMapView() {
 
       <div className="grid lg:grid-cols-12 gap-4 items-stretch">
         {/* Synchronized Left List Panel */}
-        <aside className="lg:col-span-4 order-2 lg:order-1 bg-white border border-slate-200 rounded-xl flex flex-col h-[560px] lg:h-[680px] overflow-hidden">
+        <aside className="lg:col-span-4 order-2 lg:order-1 bg-white border border-slate-200 rounded-xl flex flex-col h-[420px] sm:h-[520px] lg:h-[680px] overflow-hidden">
           <div className="p-3 border-b border-slate-200 space-y-2.5 shrink-0">
             {/* Search input */}
             <div className="relative">
@@ -842,7 +842,7 @@ export function GisMapView() {
         </aside>
 
         {/* Expansive MapLibre GL GIS Canvas */}
-        <section className="lg:col-span-8 order-1 lg:order-2 bg-slate-900 border border-slate-200 rounded-xl overflow-hidden relative h-[580px] lg:h-[680px]">
+        <section className="lg:col-span-8 order-1 lg:order-2 bg-slate-900 border border-slate-200 rounded-xl overflow-hidden relative h-[460px] sm:h-[580px] lg:h-[680px]">
           <MapLibreMap
             ref={mapRef}
             initialViewState={{
@@ -1153,7 +1153,7 @@ export function GisMapView() {
                 onClose={() => setSelectedId(null)}
                 maxWidth="296px"
               >
-                <div className="space-y-2 text-slate-900 p-0.5 w-[264px]">
+                <div className="space-y-2 text-slate-900 p-0.5 w-[236px] sm:w-[264px]">
                   {activeItem.imageUrl && (
                     <SafeImage
                       src={activeItem.imageUrl}
@@ -1254,8 +1254,8 @@ export function GisMapView() {
             </button>
           </div>
 
-          {/* Floating Spatial Measurement Toolbar (Top-Center) */}
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5 max-w-[calc(100%-120px)]">
+          {/* Floating Spatial Measurement Toolbar (Bottom-left above readout on mobile; Top-center on md+) */}
+          <div className="absolute bottom-12 left-3 md:bottom-auto md:top-3 md:left-1/2 md:-translate-x-1/2 z-10 flex flex-col items-start md:items-center gap-1.5 max-w-[calc(100%-24px)] md:max-w-[calc(100%-120px)]">
             <div className="inline-flex items-center gap-0.5 p-1 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-lg shadow-md">
               <button
                 type="button"
@@ -1566,7 +1566,7 @@ export function GisMapView() {
           </div>
 
           {/* Bottom-Left Live Coordinate, Zoom & Pitch Readout Bar */}
-          <div className="absolute bottom-3 left-3 z-10 inline-flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-1.5 bg-slate-900/90 backdrop-blur-sm border border-slate-700/80 text-white rounded-lg text-[11px] font-mono tabular-nums shadow-md max-w-[calc(100%-175px)]">
+          <div className="absolute bottom-3 left-3 z-10 inline-flex flex-wrap items-center gap-x-2.5 sm:gap-x-3 gap-y-0.5 px-2.5 sm:px-3 py-1 sm:py-1.5 bg-slate-900/90 backdrop-blur-sm border border-slate-700/80 text-white rounded-lg text-[10px] sm:text-[11px] font-mono tabular-nums shadow-md max-w-[calc(100%-110px)] sm:max-w-[calc(100%-175px)]">
             <span>
               {cursorCoords
                 ? `${formatCoord6(cursorCoords.lat)}, ${formatCoord6(cursorCoords.lng)}`

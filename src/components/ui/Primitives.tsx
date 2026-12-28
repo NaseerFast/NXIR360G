@@ -91,12 +91,12 @@ export function KpiCard({
     <Wrapper
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`text-left bg-white border border-slate-200 rounded-lg p-4 transition-colors ${
+      className={`text-left bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 transition-colors min-w-0 ${
         onClick ? 'hover:border-slate-400 cursor-pointer' : ''
       }`}
     >
-      <div className="text-xs font-medium text-slate-500">{label}</div>
-      <div className={`text-2xl font-bold font-display tabular-nums mt-1 ${valueTone}`}>{value}</div>
+      <div className="text-xs font-medium text-slate-500 truncate">{label}</div>
+      <div className={`text-xl sm:text-2xl font-bold font-display tabular-nums mt-1 break-words ${valueTone}`}>{value}</div>
       {subtext && <div className="text-xs text-slate-500 mt-1 leading-snug">{subtext}</div>}
     </Wrapper>
   );
@@ -169,15 +169,15 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-[2px] p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className={`bg-white border border-slate-200 rounded-xl w-full ${width} max-h-[90vh] flex flex-col overflow-hidden`}>
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200 shrink-0">
+      <div className={`bg-white border border-slate-200 rounded-xl w-full ${width} max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden`}>
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 shrink-0">
           <div className="min-w-0">
-            <h3 className="text-base font-semibold text-slate-900">{title}</h3>
+            <h3 className="text-sm sm:text-base font-semibold text-slate-900">{title}</h3>
             {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
           </div>
           <button
@@ -189,7 +189,7 @@ export function Modal({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 overflow-y-auto">{children}</div>
+        <div className="p-4 sm:p-5 overflow-y-auto">{children}</div>
       </div>
     </div>
   );
@@ -310,10 +310,10 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
+    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-4 sm:pb-5 border-b border-slate-200">
       <div className="min-w-0">
-        <h1 className="text-2xl font-bold font-display text-slate-900 tracking-tight">{title}</h1>
-        {subtitle && <p className="text-sm text-slate-600 mt-1">{subtitle}</p>}
+        <h1 className="text-xl sm:text-2xl font-bold font-display text-slate-900 tracking-tight break-words">{title}</h1>
+        {subtitle && <p className="text-xs sm:text-sm text-slate-600 mt-1">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
     </div>

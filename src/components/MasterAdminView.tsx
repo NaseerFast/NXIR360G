@@ -260,7 +260,7 @@ export function MasterAdminView() {
       />
 
       {/* Platform KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <KpiCard
           label="Client Organizations"
           value={tenants.length}
@@ -284,7 +284,7 @@ export function MasterAdminView() {
       </div>
 
       {/* Section Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit">
+      <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-full sm:w-fit overflow-x-auto">
         <button
           type="button"
           onClick={() => setTab('orgs')}
@@ -321,7 +321,7 @@ export function MasterAdminView() {
       {tab === 'orgs' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-semibold text-slate-500">
                   <th className="py-3 px-4">Organization</th>
@@ -477,7 +477,7 @@ export function MasterAdminView() {
               </div>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-[600px] text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-semibold text-slate-500">
                     <th className="py-2.5 px-4">User</th>
