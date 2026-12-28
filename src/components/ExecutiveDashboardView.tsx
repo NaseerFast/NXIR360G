@@ -57,6 +57,7 @@ export function ExecutiveDashboardView() {
   const [pmFilter, setPmFilter] = useState('ALL');
   const [dateFrom, setDateFrom] = useState('');
   const [seeding, setSeeding] = useState(false);
+  const [detailMode, setDetailMode] = useState<'summary' | 'full'>('summary');
 
   const states = useMemo(() => Array.from(new Set(projects.map((p) => p.state))).sort(), [projects]);
   const lgas = useMemo(
@@ -278,6 +279,21 @@ export function ExecutiveDashboardView() {
         subtitle={`${activeTenant.name} · ${terms.complianceLabel} · Thresholds: Healthy ≥ ${settings.healthyMin} · Attention ${settings.attentionMin}–${settings.healthyMin - 1} · Intervention < ${settings.attentionMin}`}
         actions={
           <>
+            <div className="inline-flex items-center p-1 bg-slate-100 border border-slate-200 rounded-lg" aria-label="Dashboard detail level">
+              {(['summary', 'full'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setDetailMode(mode)}
+                  className={`min-h-[36px] px-2.5 text-[11px] font-semibold rounded-md cursor-pointer ${
+                    detailMode === mode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                  }`}
+                  aria-pressed={detailMode === mode}
+                >
+                  {mode === 'summary' ? 'Summary' : 'All Charts'}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => navigate('map')}
@@ -416,6 +432,8 @@ export function ExecutiveDashboardView() {
               </div>
             </div>
 
+            {detailMode === 'full' && (
+              <>
             <div className="bg-white border border-slate-200 rounded-xl p-4 lg:col-span-2">
               <h3 className="text-sm font-semibold text-slate-900 mb-3">Planned vs Actual Progress (%)</h3>
               <div className="h-60">
@@ -466,6 +484,8 @@ export function ExecutiveDashboardView() {
                 </ResponsiveContainer>
               </div>
             </div>
+              </>
+            )}
           </div>
 
           {/* Priority Attention List */}

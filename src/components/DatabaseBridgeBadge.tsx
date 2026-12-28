@@ -43,6 +43,8 @@ export function DatabaseBridgeBadge({ onClick }: DatabaseBridgeBadgeProps) {
     <div
       className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-700 shrink-0"
       title={`Firebase: Active · MySQL Bridge: ${status.message} (${status.endpointUrl})`}
+      role="status"
+      aria-live="polite"
     >
       <button
         type="button"

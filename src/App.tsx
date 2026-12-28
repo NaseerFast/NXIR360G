@@ -35,7 +35,7 @@ import {
   SessionTimerBadge,
   SessionWarningModal,
 } from './components/AuthGuards';
-import type { PageRoute } from './types';
+import type { PageRoute, UserRole } from './types';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoginView } from './components/LoginView';
 import { ExecutiveDashboardView } from './components/ExecutiveDashboardView';
@@ -105,6 +105,48 @@ const NAV_GROUPS: {
     ],
   },
 ];
+
+const ROLE_WORKSPACES: Record<
+  UserRole,
+  { label: string; description: string; groupOrder: string[]; mobileRoutes: PageRoute[] }
+> = {
+  Administrator: {
+    label: 'Administration',
+    description: 'Full workspace control',
+    groupOrder: ['Field Reporting', 'Overview', 'Controls & Quality', 'Commercial & Admin', 'Platform'],
+    mobileRoutes: ['dashboard', 'projects', 'field-report', 'review-queue'],
+  },
+  Executive: {
+    label: 'Executive',
+    description: 'Portfolio & oversight',
+    groupOrder: ['Overview', 'Controls & Quality', 'Commercial & Admin', 'Field Reporting'],
+    mobileRoutes: ['dashboard', 'projects', 'map', 'evidence'],
+  },
+  'Project Manager': {
+    label: 'Project Management',
+    description: 'Delivery & field operations',
+    groupOrder: ['Overview', 'Field Reporting', 'Controls & Quality', 'Commercial & Admin'],
+    mobileRoutes: ['dashboard', 'projects', 'field-report', 'review-queue'],
+  },
+  'Site Engineer': {
+    label: 'Field Operations',
+    description: 'Reporting & site delivery',
+    groupOrder: ['Field Reporting', 'Overview', 'Controls & Quality'],
+    mobileRoutes: ['projects', 'field-report', 'drafts', 'map'],
+  },
+  Consultant: {
+    label: 'Consultant Review',
+    description: 'Verification & quality',
+    groupOrder: ['Controls & Quality', 'Field Reporting', 'Overview', 'Commercial & Admin'],
+    mobileRoutes: ['review-queue', 'evidence', 'projects', 'inspections'],
+  },
+  Finance: {
+    label: 'Commercial',
+    description: 'Payments & reporting',
+    groupOrder: ['Commercial & Admin', 'Overview', 'Field Reporting'],
+    mobileRoutes: ['payments', 'variations', 'reports', 'dashboard'],
+  },
+};
 
 function WorkspaceShell() {
   const {
@@ -183,10 +225,20 @@ function WorkspaceShell() {
   ).length;
   const canSubmitFieldReport = hasPermission('fieldReport.submit');
 
+  const roleWorkspace = ROLE_WORKSPACES[activeRole];
   const visibleNavGroups = NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => canAccess(item.route)),
-  })).filter((group) => group.items.length > 0);
+  }))
+    .filter((group) => group.items.length > 0)
+    .sort((a, b) => {
+      const aIndex = roleWorkspace.groupOrder.indexOf(a.title);
+      const bIndex = roleWorkspace.groupOrder.indexOf(b.title);
+      return (
+        (aIndex === -1 ? roleWorkspace.groupOrder.length : aIndex) -
+        (bIndex === -1 ? roleWorkspace.groupOrder.length : bIndex)
+      );
+    });
 
   const renderPage = () => {
     if (!canAccess(route)) {
@@ -265,6 +317,13 @@ function WorkspaceShell() {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        <div className="mx-1 mb-2 px-3 py-3 rounded-lg border border-slate-700/80 bg-slate-800/50">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+            Your workspace
+          </div>
+          <div className="mt-1 text-sm font-semibold text-white">{roleWorkspace.label}</div>
+          <div className="mt-0.5 text-[11px] text-slate-400">{roleWorkspace.description}</div>
+        </div>
         {visibleNavGroups.map((group) => (
           <div key={group.title} className="space-y-1">
             <div className="px-2.5 text-[11px] font-semibold text-slate-400 mb-1.5">
@@ -349,6 +408,12 @@ function WorkspaceShell() {
 
   return (
     <div className="min-h-screen bg-[#f5f7fa] flex">
+      <a
+        href="#main-workspace"
+        className="sr-only focus:not-sr-only focus:fixed focus:z-[100] focus:top-3 focus:left-3 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-slate-900 focus:text-white focus:text-sm"
+      >
+        Skip to workspace content
+      </a>
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
         {sidebarContent}
@@ -466,7 +531,7 @@ function WorkspaceShell() {
         </header>
 
         {/* Main Workspace Content */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-7 max-w-[1440px] w-full mx-auto pb-20 lg:pb-10 overflow-x-hidden">
+        <main id="main-workspace" tabIndex={-1} className="flex-1 p-3.5 sm:p-6 lg:p-7 max-w-[1440px] w-full mx-auto pb-20 lg:pb-10 overflow-x-hidden">
           {dataError && (
             <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-4 py-3 text-xs">
               {dataError}
@@ -489,18 +554,37 @@ function WorkspaceShell() {
 
         {/* Mobile Bottom Thumb Navigation (role-filtered) */}
         <nav className="lg:hidden fixed bottom-0 left-0 right-0 h-16 bg-white/95 backdrop-blur border-t border-slate-200 flex z-30 no-print">
-          {(
-            [
-              { route: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-              { route: 'projects', label: 'Projects', icon: FolderKanban },
-              { route: 'field-report', label: 'Report', icon: ClipboardPlus },
-              { route: 'review-queue', label: 'Review', icon: CheckSquare },
-              { route: 'payments', label: 'Finance', icon: Receipt },
-              { route: 'map', label: 'Map', icon: MapPin },
-            ] as const
-          )
+          {roleWorkspace.mobileRoutes
+            .map((routeName) => {
+              const mobileItem: {
+                route: PageRoute;
+                label: string;
+                icon: React.ComponentType<{ className?: string }>;
+              } =
+                routeName === 'dashboard'
+                  ? { route: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }
+                  : routeName === 'projects'
+                  ? { route: 'projects', label: 'Projects', icon: FolderKanban }
+                  : routeName === 'field-report'
+                  ? { route: 'field-report', label: 'Report', icon: ClipboardPlus }
+                  : routeName === 'drafts'
+                  ? { route: 'drafts', label: 'Drafts', icon: FileText }
+                  : routeName === 'review-queue'
+                  ? { route: 'review-queue', label: 'Review', icon: CheckSquare }
+                  : routeName === 'evidence'
+                  ? { route: 'evidence', label: 'Evidence', icon: Images }
+                  : routeName === 'inspections'
+                  ? { route: 'inspections', label: 'Quality', icon: ClipboardCheck }
+                  : routeName === 'payments'
+                  ? { route: 'payments', label: 'Payments', icon: Receipt }
+                  : routeName === 'variations'
+                  ? { route: 'variations', label: 'Variations', icon: GitBranch }
+                  : routeName === 'reports'
+                  ? { route: 'reports', label: 'Reports', icon: BarChart3 }
+                  : { route: 'map', label: 'Map', icon: MapPin };
+              return mobileItem;
+            })
             .filter((item) => canAccess(item.route))
-            .slice(0, 4)
             .map((item) => {
               const Icon = item.icon;
               const active = route === item.route;
