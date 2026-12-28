@@ -183,7 +183,7 @@ export function ProjectsListView() {
         />
       ) : viewMode === 'table' ? (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
                 <tr>
@@ -241,6 +241,34 @@ export function ProjectsListView() {
                 })}
               </tbody>
             </table>
+          </div>
+          <div className="md:hidden divide-y divide-slate-200">
+            {filtered.map((p) => {
+              const m = projectMetricsMap[p.id];
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => navigate('project-details', { projectId: p.id })}
+                  className="w-full text-left p-4 space-y-2.5 hover:bg-slate-50 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-slate-900 leading-snug">{p.name}</div>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-500">{p.code} · {p.state}</div>
+                    </div>
+                    <StatusTag label={m?.healthLevel || p.status} />
+                  </div>
+                  <ProgressBar actual={m?.physicalProgress || 0} planned={m?.plannedProgress || 0} showLabels />
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono text-slate-700 tabular-nums">{formatNaira(m?.adjustedContractValue ?? p.contractValue, true)}</span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
+                      Open <ArrowUpRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       ) : (

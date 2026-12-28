@@ -34,13 +34,21 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
                 <p className="text-sm text-slate-600 mt-1 break-words">{this.state.message}</p>
               </div>
             </div>
-            <button
-              onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Reload Application
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => this.setState({ hasError: false, message: '' })}
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Try Again
+              </button>
+              <button
+                onClick={() => window.location.reload()}
+                className="min-h-[44px] px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Reload Application
+              </button>
+            </div>
           </div>
         </div>
       );

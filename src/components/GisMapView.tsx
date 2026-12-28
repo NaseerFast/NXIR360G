@@ -164,6 +164,8 @@ export function GisMapView() {
   const [listTab, setListTab] = useState<PinCategory>('projects');
   const [regionFilter, setRegionFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [listCompact, setListCompact] = useState(false);
+  const [listDisplayLimit, setListDisplayLimit] = useState(40);
   const [selectedId, setSelectedId] = useState<string | null>(selectedProjectId);
 
   // Live cursor & viewport telemetry readout
@@ -432,6 +434,10 @@ export function GisMapView() {
         item.status.toLowerCase().includes(q)
     );
   }, [allPointsByCategory, listTab, searchQuery]);
+
+  useEffect(() => {
+    setListDisplayLimit(40);
+  }, [listTab, regionFilter, searchQuery]);
 
   const activeItem = selectedId ? itemLookup[selectedId] : undefined;
   const activeOrtho = activeItem ? overlays.orthoByProjectId[activeItem.projectId] : undefined;
@@ -715,7 +721,7 @@ export function GisMapView() {
 
       <div className="grid lg:grid-cols-12 gap-4 items-stretch">
         {/* Synchronized Left List Panel */}
-        <aside className="lg:col-span-4 order-2 lg:order-1 bg-white border border-slate-200 rounded-xl flex flex-col h-[420px] sm:h-[520px] lg:h-[680px] overflow-hidden">
+        <aside aria-label="Map alternative project and evidence list" className="lg:col-span-4 order-2 lg:order-1 bg-white border border-slate-200 rounded-xl flex flex-col h-[420px] sm:h-[520px] lg:h-[680px] overflow-hidden">
           <div className="p-3 border-b border-slate-200 space-y-2.5 shrink-0">
             {/* Search input */}
             <div className="relative">
@@ -739,6 +745,15 @@ export function GisMapView() {
               )}
             </div>
 
+            <button
+              type="button"
+              onClick={() => setListCompact((value) => !value)}
+              className="min-h-[36px] w-full px-3 text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-white cursor-pointer"
+              aria-pressed={listCompact}
+            >
+              {listCompact ? 'Show List Details' : 'Compact List'}
+            </button>
+
             {/* Category filter tabs */}
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
               {(['projects', 'sites', 'reports', 'issues', 'photos'] as PinCategory[]).map(
@@ -750,6 +765,7 @@ export function GisMapView() {
                       key={cat}
                       type="button"
                       onClick={() => setListTab(cat)}
+                      aria-pressed={active}
                       className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -768,13 +784,13 @@ export function GisMapView() {
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-200">
-            {listItems.map((item) => {
+            {listItems.slice(0, listDisplayLimit).map((item) => {
               const projMetrics = projectMetricsMap[item.projectId];
               const isSelected = selectedId === item.id;
               return (
                 <div
                   key={`${item.category}-${item.id}`}
-                  className={`p-3.5 space-y-2 transition-colors ${
+                  className={`${listCompact ? 'p-2.5 space-y-1.5' : 'p-3.5 space-y-2'} transition-colors ${
                     isSelected ? 'bg-amber-50/65' : 'hover:bg-slate-50'
                   }`}
                 >
@@ -796,10 +812,12 @@ export function GisMapView() {
                     />
                     <span className="truncate">{item.subtitle}</span>
                   </div>
-                  <div className="text-[11px] font-mono tabular-nums text-slate-500">
-                    {formatCoord6(item.lat)}, {formatCoord6(item.lng)}
-                  </div>
-                  {listTab === 'projects' && projMetrics && (
+                  {!listCompact && (
+                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {formatCoord6(item.lat)}, {formatCoord6(item.lng)}
+                    </div>
+                  )}
+                  {!listCompact && listTab === 'projects' && projMetrics && (
                     <ProgressBar
                       actual={projMetrics.physicalProgress}
                       planned={projMetrics.plannedProgress}
@@ -807,13 +825,15 @@ export function GisMapView() {
                     />
                   )}
                   <div className="flex items-center justify-between pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectItem(item)}
-                      className="text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      Fly to footprint
-                    </button>
+                    {!listCompact && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectItem(item)}
+                        className="text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Fly to footprint
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -833,6 +853,15 @@ export function GisMapView() {
                 </div>
               );
             })}
+            {listItems.length > listDisplayLimit && (
+              <button
+                type="button"
+                onClick={() => setListDisplayLimit((limit) => limit + 40)}
+                className="min-h-[44px] mx-3 my-2 w-[calc(100%-1.5rem)] text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-white cursor-pointer"
+              >
+                Load 40 more ({listItems.length - listDisplayLimit} remaining)
+              </button>
+            )}
             {listItems.length === 0 && (
               <div className="p-8 text-center text-xs text-slate-500">
                 No {PIN_CATEGORY_META[listTab].label.toLowerCase()} match your current filter.
@@ -842,7 +871,7 @@ export function GisMapView() {
         </aside>
 
         {/* Expansive MapLibre GL GIS Canvas */}
-        <section className="lg:col-span-8 order-1 lg:order-2 bg-slate-900 border border-slate-200 rounded-xl overflow-hidden relative h-[460px] sm:h-[580px] lg:h-[680px]">
+        <section aria-label="Interactive GIS map; use the adjacent list for a keyboard-readable alternative" className="lg:col-span-8 order-1 lg:order-2 bg-slate-900 border border-slate-200 rounded-xl overflow-hidden relative h-[460px] sm:h-[580px] lg:h-[680px]">
           <MapLibreMap
             ref={mapRef}
             initialViewState={{

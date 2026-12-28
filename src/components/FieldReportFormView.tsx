@@ -121,6 +121,7 @@ export function FieldReportFormView() {
   const [gpsLng, setGpsLng] = useState<number | undefined>(existingDraft?.report.gpsLng);
   const [gpsAccuracy, setGpsAccuracy] = useState<number | undefined>(existingDraft?.report.gpsAccuracy);
   const [gpsStatus, setGpsStatus] = useState<string>(existingDraft?.report.gpsStatus || 'Not captured');
+  const [gpsHelp, setGpsHelp] = useState<string | null>(null);
   const [capturingGps, setCapturingGps] = useState(false);
 
   const [photos, setPhotos] = useState<OfflineQueueItem['photos']>(existingDraft?.photos || []);
@@ -144,10 +145,12 @@ export function FieldReportFormView() {
   const captureGps = () => {
     if (!navigator.geolocation) {
       setGpsStatus('Unavailable on this device');
+      setGpsHelp('Use another browser or device with location services, or submit without GPS.');
       return;
     }
     setCapturingGps(true);
     setGpsStatus('Requesting location...');
+    setGpsHelp(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsLat(Number(pos.coords.latitude.toFixed(6)));
@@ -155,12 +158,18 @@ export function FieldReportFormView() {
         const acc = Math.round(pos.coords.accuracy);
         setGpsAccuracy(acc);
         setGpsStatus(`Captured (${acc}m)`);
+        setGpsHelp(null);
         setCapturingGps(false);
         setDirty(true);
         notify('success', 'GPS location captured.');
       },
       (err) => {
         setGpsStatus(err.code === 1 ? 'Permission denied' : 'Signal unavailable');
+        setGpsHelp(
+          err.code === 1
+            ? 'Allow location access in your browser or device settings, then tap Retry GPS.'
+            : 'Move near a window or outdoors, wait for the device signal, then tap Retry GPS.'
+        );
         setCapturingGps(false);
         notify('info', 'GPS permission unavailable. You can still submit the report without GPS.');
       },
@@ -338,6 +347,7 @@ export function FieldReportFormView() {
   };
 
   const stepLabels = ['Site & Weather', 'Progress & Crew', 'Issues & Safety', 'Photos & Submit'];
+  const queuedCount = offlineQueue.filter((item) => item.syncState !== 'Draft').length;
 
   return (
     <div className="max-w-3xl mx-auto space-y-5 pb-24 lg:pb-10">
@@ -359,6 +369,33 @@ export function FieldReportFormView() {
           </button>
         }
       />
+
+      <div
+        className={`rounded-lg border px-3.5 py-3 flex items-start gap-3 ${
+          isOnline
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+            : 'bg-amber-50 border-amber-300 text-amber-950'
+        }`}
+      >
+        {isOnline ? <Wifi className="w-5 h-5 mt-0.5 shrink-0" /> : <WifiOff className="w-5 h-5 mt-0.5 shrink-0" />}
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-semibold">
+            {isOnline ? 'Connected · Live submission available' : 'Offline · This report will stay on this device'}
+          </div>
+          <div className="text-[11px] mt-0.5 opacity-80">
+            {profile?.role ? `${profile.role} access · ` : ''}Photos, GPS and draft data remain available while completing the report.
+          </div>
+        </div>
+        {queuedCount > 0 && (
+          <button
+            type="button"
+            onClick={() => navigate('pending-sync')}
+            className="min-h-[44px] shrink-0 px-3 text-xs font-semibold bg-white/80 border border-current/20 rounded-lg cursor-pointer"
+          >
+            {queuedCount} queued
+          </button>
+        )}
+      </div>
 
       {/* Stepper */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -459,11 +496,25 @@ export function FieldReportFormView() {
                   className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-3 text-sm font-medium bg-slate-50 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
                 >
                   <Crosshair className="w-4 h-4 text-amber-700" />
-                  <span>{capturingGps ? 'Capturing GPS...' : 'Capture GPS Coordinates'}</span>
+                  <span>
+                    {capturingGps
+                      ? 'Capturing GPS...'
+                      : gpsStatus === 'Permission denied' || gpsStatus === 'Signal unavailable'
+                      ? 'Retry GPS'
+                      : 'Capture GPS Coordinates'}
+                  </span>
                 </button>
                 <div className="text-xs text-slate-500 mt-1.5 font-mono tabular-nums">
                   {gpsStatus}
                   {gpsLat !== undefined && gpsLng !== undefined && ` · ${gpsLat}, ${gpsLng}`}
+                </div>
+                {gpsHelp && (
+                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    {gpsHelp}
+                  </div>
+                )}
+                <div className="mt-2 text-[11px] leading-snug text-slate-500">
+                  Location is optional. It is stored with this report only and may be omitted if access is denied.
                 </div>
               </div>
             </div>
@@ -703,6 +754,9 @@ export function FieldReportFormView() {
               <p className="text-xs text-slate-600">
                 Each photograph is automatically tagged with the project, site, linked activity, capture date/time, uploader, and current GPS coordinates.
               </p>
+              <p className="text-[11px] text-slate-500">
+                Camera access is optional. Choose an existing image if live camera access is unavailable or you do not want to share location.
+              </p>
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <input
@@ -799,8 +853,8 @@ export function FieldReportFormView() {
       </div>
 
       {/* Bottom Action Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+      <div className="fixed bottom-16 left-0 right-0 z-20 bg-white border-t border-slate-200 px-3 py-3 flex items-center gap-2 sm:static sm:border-0 sm:p-0 sm:justify-between">
+        <div className="flex items-center gap-2 flex-1 sm:flex-none">
           {step > 1 ? (
             <button
               type="button"
@@ -829,7 +883,7 @@ export function FieldReportFormView() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-1 sm:flex-none">
           {step < 4 ? (
             <button
               type="button"
