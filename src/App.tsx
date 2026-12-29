@@ -179,13 +179,17 @@ function WorkspaceShell() {
     extendSession,
     refreshAllData,
     isDemoSession,
+    isAdminDemoPreview,
+    activeDemoSession,
+    expiredDemoSession,
+    demoRequestsForVisitor,
     demoRemainingSeconds,
-    demoDurationMinutes,
     demoExpired,
-    startDemoSession,
-    extendDemoSession,
     switchDemoRole,
     endDemoSession,
+    submitExpiredDemoRequest,
+    clearExpiredDemoForNewSignup,
+    dismissDemoExpired,
   } = useApp();
 
   const {
@@ -455,8 +459,9 @@ function WorkspaceShell() {
           <DemoSessionBar
             remainingSeconds={demoRemainingSeconds}
             activeRole={activeRole}
+            sessionId={activeDemoSession?.sessionId}
+            isAdminPreview={isAdminDemoPreview}
             onSwitchRole={switchDemoRole}
-            onExtend={extendDemoSession}
             onEndDemo={() => endDemoSession()}
             tourOpen={demoTourOpen}
             onToggleTour={() => setDemoTourOpen((v) => !v)}
@@ -649,12 +654,14 @@ function WorkspaceShell() {
       />
       <DemoExpiredModal
         open={demoExpired}
-        durationMinutes={demoDurationMinutes}
-        onRestart={(mins, role) => {
-          setDemoTourOpen(true);
-          startDemoSession(mins, role);
+        expiredSession={expiredDemoSession}
+        visitorRequests={demoRequestsForVisitor}
+        onSubmitRequest={submitExpiredDemoRequest}
+        onRegisterAnotherEmail={clearExpiredDemoForNewSignup}
+        onExitToLogin={() => {
+          dismissDemoExpired();
+          endDemoSession();
         }}
-        onExitToLogin={() => endDemoSession()}
       />
 
       {/* Toast Stack */}

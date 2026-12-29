@@ -76,16 +76,43 @@ service cloud.firestore {
       return isMasterAdmin() || (isVerified() && myRole() == 'Administrator' && isOrgMember());
     }
 
+    function demoSessionPath(uid) {
+      return /databases/$(database)/documents/demoSessions/$(uid);
+    }
+
+    function hasDemoSession() {
+      return isSignedIn() && exists(demoSessionPath(request.auth.uid));
+    }
+
+    function isDemoSessionActive() {
+      let path = demoSessionPath(request.auth.uid);
+      return exists(path)
+        && get(path).data.status == 'active'
+        && (
+          ('expiresAt' in get(path).data && get(path).data.expiresAt is timestamp)
+            ? request.time < get(path).data.expiresAt
+            : request.time < get(path).data.createdAt + duration.value(60, 'm')
+        );
+    }
+
+    function hasActiveWorkspaceAccess() {
+      return isPlatformStaff() || (isVerified() && (!hasDemoSession() || isDemoSessionActive()));
+    }
+
+    function isDemoAdmin() {
+      return isMasterAdmin() || isAdmin() || isPlatformOpsOrMaster() || (isVerified() && myPlatformRole() == 'Platform Support');
+    }
+
     function isManagerOrAdmin() {
-      return isAdmin() || (isVerified() && myRole() == 'Project Manager');
+      return isAdmin() || (isVerified() && myRole() == 'Project Manager' && hasActiveWorkspaceAccess());
     }
 
     function isReviewer() {
-      return isManagerOrAdmin() || (isVerified() && myRole() == 'Consultant');
+      return isManagerOrAdmin() || (isVerified() && myRole() == 'Consultant' && hasActiveWorkspaceAccess());
     }
 
     function isFinanceOrAdmin() {
-      return isAdmin() || (isVerified() && (myRole() == 'Finance' || myRole() == 'Project Manager'));
+      return isAdmin() || (isVerified() && (myRole() == 'Finance' || myRole() == 'Project Manager') && hasActiveWorkspaceAccess());
     }
 
     function myTenantId() {
@@ -108,7 +135,12 @@ service cloud.firestore {
     }
 
     function isOrgMember() {
-      return isBootstrappedAdmin() || (isVerified() && hasProfile() && get(userDocPath(request.auth.uid)).data.accountStatus == 'Active');
+      return isBootstrappedAdmin() || (
+        isVerified()
+        && hasProfile()
+        && get(userDocPath(request.auth.uid)).data.accountStatus == 'Active'
+        && (!hasDemoSession() || isDemoSessionActive())
+      );
     }
 
     function isNotExecutive() {
@@ -387,6 +419,79 @@ service cloud.firestore {
         && (!('enforceProjectAssignment' in data) || (data.enforceProjectAssignment is bool));
     }
 
+    function isValidDemoSession(data) {
+      return data.keys().hasAll(['uid', 'sessionId', 'email', 'name', 'role', 'durationMinutes', 'totalGrantedMinutes', 'extensionCount', 'status', 'createdAt', 'lastSeenAt'])
+        && isNonEmptyStr(data.uid, 128)
+        && isNonEmptyStr(data.sessionId, 64)
+        && data.sessionId.matches('^[A-Za-z0-9_\\-]+$')
+        && isNonEmptyStr(data.email, 200)
+        && isNonEmptyStr(data.name, 160)
+        && isOptStr(data, 'organisation', 160)
+        && isValidRole(data.role)
+        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 1440
+        && data.totalGrantedMinutes is number && data.totalGrantedMinutes >= 1 && data.totalGrantedMinutes <= 10080
+        && data.extensionCount is number && data.extensionCount >= 0 && data.extensionCount <= 100
+        && data.status in ['active', 'expired', 'revoked']
+        && isOptStr(data, 'tenantId', 64)
+        && data.createdAt is timestamp
+        && data.lastSeenAt is timestamp
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
+        && (!('expiredAt' in data) || data.expiredAt is timestamp || data.expiredAt == null)
+        && (!('revokedAt' in data) || data.revokedAt is timestamp || data.revokedAt == null)
+        && isOptStr(data, 'revokedBy', 160)
+        && isOptStr(data, 'lastExtendedBy', 160)
+        && (!('lastExtendedAt' in data) || data.lastExtendedAt is timestamp || data.lastExtendedAt == null)
+        && isOptStr(data, 'lastNoticeMessage', 500)
+        && (!('lastNoticeTone' in data) || data.lastNoticeTone in ['', 'approved', 'rejected', 'revoked', 'extended']);
+    }
+
+    function isValidDemoAccessRequest(data) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'name', 'sessionId', 'previousRole', 'reason', 'status', 'requestedDurationMinutes', 'createdAt'])
+        && isNonEmptyStr(data.id, 128)
+        && isNonEmptyStr(data.uid, 128)
+        && isNonEmptyStr(data.email, 200)
+        && isNonEmptyStr(data.name, 160)
+        && isNonEmptyStr(data.sessionId, 64)
+        && isValidRole(data.previousRole)
+        && isNonEmptyStr(data.reason, 1000)
+        && data.status in ['Pending', 'Approved', 'Rejected']
+        && data.requestedDurationMinutes is number && data.requestedDurationMinutes >= 15 && data.requestedDurationMinutes <= 480
+        && (!('grantedDurationMinutes' in data) || (data.grantedDurationMinutes is number && data.grantedDurationMinutes >= 5 && data.grantedDurationMinutes <= 1440))
+        && isOptStr(data, 'adminNote', 600)
+        && isOptStr(data, 'reviewedByUid', 128)
+        && isOptStr(data, 'reviewedByName', 160)
+        && data.createdAt is timestamp
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp || data.reviewedAt == null)
+        && (!('visitorNotified' in data) || data.visitorNotified is bool)
+        && isOptStr(data, 'tenantId', 64);
+    }
+
+    function isValidDemoAuditLog(data) {
+      return data.keys().hasAll(['id', 'action', 'sessionId', 'targetUid', 'targetEmail', 'actorUid', 'actorName', 'actorRole', 'details', 'createdAt'])
+        && isNonEmptyStr(data.id, 128)
+        && data.action in [
+          'SESSION_CREATED',
+          'SESSION_EXPIRED',
+          'SESSION_REVOKED',
+          'SESSION_EXTENDED',
+          'REQUEST_SUBMITTED',
+          'REQUEST_APPROVED',
+          'REQUEST_REJECTED',
+          'ROLE_SWITCHED',
+          'ACCESS_REACTIVATED'
+        ]
+        && isNonEmptyStr(data.sessionId, 64)
+        && isNonEmptyStr(data.targetUid, 128)
+        && isNonEmptyStr(data.targetEmail, 200)
+        && isNonEmptyStr(data.actorUid, 128)
+        && isNonEmptyStr(data.actorName, 160)
+        && isNonEmptyStr(data.actorRole, 64)
+        && isNonEmptyStr(data.details, 1000)
+        && isOptStr(data, 'previousValue', 500)
+        && isOptStr(data, 'newValue', 500)
+        && data.createdAt is timestamp;
+    }
+
     // Users (contains PII email -> strictly tenant-isolated for org admins; cross-tenant for platform staff)
     match /users/{userId} {
       allow get: if isValidId(userId) && isVerified() && (
@@ -574,6 +679,137 @@ service cloud.firestore {
       allow get: if isValidId(logId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
       allow create: if isValidId(logId) && isVerified() && incomingTenantMatches() && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    // Authoritative 60-minute demo sessions (keyed by visitor UID)
+    match /demoSessions/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (
+        request.auth.uid == userId ||
+        isPlatformStaff() ||
+        isAdmin()
+      );
+      allow list: if isPlatformStaff() || isAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidDemoSession(incoming())
+        && incoming().keys().hasOnly([
+          'uid', 'sessionId', 'email', 'name', 'organisation', 'role',
+          'durationMinutes', 'totalGrantedMinutes', 'extensionCount',
+          'status', 'tenantId', 'createdAt', 'lastSeenAt'
+        ])
+        && request.auth.uid == userId
+        && incoming().uid == userId
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && !exists(demoSessionPath(userId))
+        && incoming().status == 'active'
+        && incoming().durationMinutes == 60
+        && incoming().totalGrantedMinutes == 60
+        && incoming().extensionCount == 0
+        && incoming().createdAt == request.time
+        && incoming().lastSeenAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidDemoSession(incoming())
+        && incoming().uid == existing().uid
+        && incoming().sessionId == existing().sessionId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Admin extension, revocation, reactivation, or visitor notification
+          (isDemoAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'expiresAt', 'durationMinutes', 'totalGrantedMinutes', 'extensionCount',
+              'status', 'expiredAt', 'revokedAt', 'revokedBy', 'lastExtendedAt',
+              'lastExtendedBy', 'lastNoticeMessage', 'lastNoticeTone', 'lastSeenAt'
+            ])) ||
+          // Owner one-time lock of authoritative expiresAt = createdAt + 60m
+          (request.auth.uid == userId
+            && !('expiresAt' in existing())
+            && ('expiresAt' in incoming())
+            && incoming().expiresAt == existing().createdAt + duration.value(60, 'm')
+            && incoming().lastSeenAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['expiresAt', 'lastSeenAt'])) ||
+          // Owner server-clock heartbeat and role preview switch while active
+          (request.auth.uid == userId
+            && existing().status == 'active'
+            && incoming().status == existing().status
+            && incoming().lastSeenAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAt', 'role'])) ||
+          // Owner marks own session expired once authoritative server time passes expiresAt
+          (request.auth.uid == userId
+            && existing().status == 'active'
+            && incoming().status == 'expired'
+            && incoming().expiredAt == request.time
+            && incoming().lastSeenAt == request.time
+            && (
+              ('expiresAt' in existing() && request.time >= existing().expiresAt) ||
+              (!('expiresAt' in existing()) && request.time >= existing().createdAt + duration.value(60, 'm'))
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiredAt', 'lastSeenAt']))
+        );
+      allow delete: if isValidId(userId) && isMasterAdmin();
+    }
+
+    // Demo additional-access requests (visitors submit own request; admins review)
+    match /demoAccessRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() && (
+        resource.data.uid == request.auth.uid ||
+        isPlatformStaff() ||
+        isAdmin()
+      );
+      allow list: if isVerified() && (
+        isPlatformStaff() ||
+        isAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow create: if isValidId(requestId)
+        && isVerified()
+        && isValidDemoAccessRequest(incoming())
+        && incoming().keys().hasOnly([
+          'id', 'uid', 'email', 'name', 'sessionId', 'previousRole',
+          'reason', 'status', 'requestedDurationMinutes', 'createdAt', 'tenantId'
+        ])
+        && incoming().id == requestId
+        && incoming().uid == request.auth.uid
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && incoming().status == 'Pending'
+        && incoming().createdAt == request.time
+        && exists(demoSessionPath(request.auth.uid));
+      allow update: if isValidId(requestId)
+        && isVerified()
+        && isDemoAdmin()
+        && isValidDemoAccessRequest(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().sessionId == existing().sessionId
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'Pending'
+        && incoming().status in ['Approved', 'Rejected']
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().reviewedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'grantedDurationMinutes', 'adminNote',
+          'reviewedByUid', 'reviewedByName', 'reviewedAt', 'visitorNotified'
+        ]);
+      allow delete: if isValidId(requestId) && isMasterAdmin();
+    }
+
+    // Demo access audit log (append-only)
+    match /demoAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isVerified() && (isAdmin() || isPlatformStaff());
+      allow list: if isVerified() && (isAdmin() || isPlatformStaff());
+      allow create: if isValidId(logId)
+        && isVerified()
+        && isValidDemoAuditLog(incoming())
+        && incoming().keys().hasOnly([
+          'id', 'action', 'sessionId', 'targetUid', 'targetEmail',
+          'actorUid', 'actorName', 'actorRole', 'details',
+          'previousValue', 'newValue', 'createdAt'
+        ])
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isDemoAdmin() || incoming().targetUid == request.auth.uid);
       allow update, delete: if false;
     }
   }

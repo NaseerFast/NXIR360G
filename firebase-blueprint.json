@@ -300,6 +300,83 @@
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "action", "recordType", "recordId", "timestamp"]
+    },
+    "DemoSession": {
+      "title": "DemoSession",
+      "description": "Server-authoritative 60-minute demo access session keyed by visitor UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "name": { "type": "string", "maxLength": 160 },
+        "organisation": { "type": "string", "maxLength": 160 },
+        "role": {
+          "type": "string",
+          "enum": ["Administrator", "Executive", "Project Manager", "Site Engineer", "Consultant", "Finance"]
+        },
+        "durationMinutes": { "type": "number" },
+        "totalGrantedMinutes": { "type": "number" },
+        "extensionCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked"] },
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "expiredAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" },
+        "revokedBy": { "type": "string", "maxLength": 160 },
+        "lastExtendedBy": { "type": "string", "maxLength": 160 },
+        "lastExtendedAt": { "type": "string", "format": "date-time" },
+        "lastNoticeMessage": { "type": "string", "maxLength": 500 },
+        "lastNoticeTone": { "type": "string", "enum": ["", "approved", "rejected", "revoked", "extended"] }
+      },
+      "required": ["uid", "sessionId", "email", "name", "role", "durationMinutes", "totalGrantedMinutes", "extensionCount", "status", "createdAt", "lastSeenAt"]
+    },
+    "DemoAccessRequest": {
+      "title": "DemoAccessRequest",
+      "description": "Visitor request for additional demo access after session expiration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "name": { "type": "string", "maxLength": 160 },
+        "sessionId": { "type": "string", "maxLength": 64 },
+        "previousRole": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected"] },
+        "requestedDurationMinutes": { "type": "number" },
+        "grantedDurationMinutes": { "type": "number" },
+        "adminNote": { "type": "string", "maxLength": 600 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "visitorNotified": { "type": "boolean" },
+        "tenantId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "uid", "email", "name", "sessionId", "previousRole", "reason", "status", "requestedDurationMinutes", "createdAt"]
+    },
+    "DemoAuditLog": {
+      "title": "DemoAuditLog",
+      "description": "Append-only audit trail for demo session lifecycle and admin decisions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 64 },
+        "sessionId": { "type": "string", "maxLength": 64 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetEmail": { "type": "string", "maxLength": 200 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "maxLength": 64 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "previousValue": { "type": "string", "maxLength": 500 },
+        "newValue": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "sessionId", "targetUid", "targetEmail", "actorUid", "actorName", "actorRole", "details", "createdAt"]
     }
   },
   "firestore": {
@@ -318,6 +395,9 @@
     "/paymentCertificates/{certificateId}": { "schema": { "$ref": "#/entities/PaymentCertificate" }, "description": "Payment certificates" },
     "/variations/{variationId}": { "schema": { "$ref": "#/entities/Variation" }, "description": "Contract variations" },
     "/documents/{docId}": { "schema": { "$ref": "#/entities/ProjectDocument" }, "description": "Controlled project document index" },
-    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only audit trail" }
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only audit trail" },
+    "/demoSessions/{userId}": { "schema": { "$ref": "#/entities/DemoSession" }, "description": "Authoritative 60-minute demo sessions keyed by user UID" },
+    "/demoAccessRequests/{requestId}": { "schema": { "$ref": "#/entities/DemoAccessRequest" }, "description": "Visitor requests for additional demo access" },
+    "/demoAuditLogs/{logId}": { "schema": { "$ref": "#/entities/DemoAuditLog" }, "description": "Append-only demo access audit log" }
   }
 }

@@ -18,7 +18,9 @@ import {
   Ban,
   CheckCircle2,
   Trash2,
+  Timer,
 } from 'lucide-react';
+import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
 import { useApp } from '../context/AppContext';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import {
@@ -106,7 +108,7 @@ export function MasterAdminView() {
   } = useApp();
   const { tenants, activeTenantId, setActiveTenantId } = useTenant();
 
-  const [tab, setTab] = useState<'orgs' | 'staff' | 'overview'>('orgs');
+  const [tab, setTab] = useState<'orgs' | 'staff' | 'overview' | 'demo-access'>('orgs');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
   const [form, setForm] = useState<OrgFormState>(EMPTY_FORM);
@@ -314,6 +316,16 @@ export function MasterAdminView() {
         >
           <Users className="w-3.5 h-3.5" />
           Cross-Tenant Overview
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('demo-access')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+            tab === 'demo-access' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Timer className="w-3.5 h-3.5" />
+          Demo Access
         </button>
       </div>
 
@@ -598,6 +610,9 @@ export function MasterAdminView() {
           </div>
         </div>
       )}
+
+      {/* Tab 4: 60-Minute Demo Access Management */}
+      {tab === 'demo-access' && <DemoAccessManagementPanel />}
 
       {/* Create / Edit Organization Modal */}
       <Modal

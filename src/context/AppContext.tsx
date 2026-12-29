@@ -1,8 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -23,6 +28,8 @@ import type {
   Activity,
   AuditLog,
   ConsultantInstruction,
+  DemoAccessRequest,
+  DemoSession,
   Evidence,
   FieldReport,
   Inspection,
@@ -43,6 +50,16 @@ import type {
   UserRole,
   Variation,
 } from '../types';
+import {
+  DEMO_EXPIRED_MESSAGE,
+  DEMO_FIXED_DURATION_MINUTES,
+  ensureAuthoritativeDemoSession,
+  getDemoSessionIfExists,
+  listMyDemoAccessRequests,
+  markDemoSessionExpired,
+  submitDemoAccessRequest,
+  updateDemoSessionRole,
+} from '../services/demoAccessService';
 import { computeProjectMetrics, DEFAULT_SETTINGS } from '../utils/calculations';
 import { buildDemoSeedBundle, GOV_TENANT_ID } from '../data/demoSeedData';
 import { useTenant } from './TenantContext';
@@ -125,16 +142,21 @@ function writeStoredDemoSession(session: StoredDemoSession | null): void {
   }
 }
 
-function buildDemoProfile(role: UserRole, tenantId: string): UserProfile {
+function buildDemoProfile(
+  role: UserRole,
+  tenantId: string,
+  fbUser?: FirebaseUser | null,
+  sessionId?: string
+): UserProfile {
   const nowIso = new Date().toISOString();
   return {
-    uid: 'demo-user',
+    uid: fbUser?.uid || 'demo-user',
     tenantId: tenantId || GOV_TENANT_ID,
-    name: 'Demo Reviewer',
-    email: 'demo@ng3gridx.preview',
+    name: fbUser?.displayName || fbUser?.email?.split('@')[0] || 'Demo Reviewer',
+    email: fbUser?.email || 'demo@ng3gridx.preview',
     role,
-    platformRole: role === 'Administrator' ? 'Master Admin' : 'None',
-    organisation: 'NG3GRIDX Preview Sandbox',
+    platformRole: 'None',
+    organisation: sessionId ? `NG3GRIDX Demo (${sessionId})` : 'NG3GRIDX Preview Sandbox',
     accountStatus: 'Active',
     assignedProjectIds: [],
     lastLoginAt: nowIso,
@@ -156,9 +178,18 @@ interface AppContextValue {
   authReady: boolean;
   authProvider: 'firebase' | 'laragon' | 'demo' | null;
   isDemoSession: boolean;
+  isAdminDemoPreview: boolean;
+  activeDemoSession: DemoSession | null;
+  expiredDemoSession: DemoSession | null;
+  demoRequestsForVisitor: DemoAccessRequest[];
   demoRemainingSeconds: number;
   demoDurationMinutes: number;
   demoExpired: boolean;
+  pendingDemoRoleIntent: UserRole | null;
+  setPendingDemoRoleIntent: (role: UserRole | null) => void;
+  submitExpiredDemoRequest: (payload: { reason: string; requestedDurationMinutes: number }) => Promise<boolean>;
+  dismissDemoExpired: () => void;
+  clearExpiredDemoForNewSignup: () => Promise<void>;
   isAuthenticated: boolean;
   firebaseUser: FirebaseUser | null;
   profile: UserProfile | null;
@@ -233,7 +264,20 @@ interface AppContextValue {
     organisation?: string;
     tenantId?: string;
   }) => Promise<boolean>;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: (opts?: { demoMode?: boolean; demoRole?: UserRole }) => Promise<void>;
+  signInWithFirebaseEmail: (
+    creds: { email: string; password: string },
+    opts?: { demoMode?: boolean; demoRole?: UserRole }
+  ) => Promise<boolean>;
+  registerWithFirebaseEmail: (
+    payload: {
+      name: string;
+      email: string;
+      password: string;
+    },
+    opts?: { demoMode?: boolean; demoRole?: UserRole }
+  ) => Promise<boolean>;
+  sendFirebasePasswordReset: (email: string) => Promise<boolean>;
   startDemoSession: (minutes?: number, role?: UserRole) => void;
   extendDemoSession: (extraMinutes?: number) => void;
   switchDemoRole: (role: UserRole) => void;
@@ -343,11 +387,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   authProviderRef.current = authProvider;
   const activeSessionInMemoryRef = useRef(false);
   const [demoExpiresAt, setDemoExpiresAt] = useState<number | null>(null);
-  const [demoDurationMinutes, setDemoDurationMinutes] = useState<number>(30);
+  const [demoDurationMinutes, setDemoDurationMinutes] = useState<number>(DEMO_FIXED_DURATION_MINUTES);
   const [demoRemainingSeconds, setDemoRemainingSeconds] = useState<number>(0);
   const [demoExpired, setDemoExpired] = useState<boolean>(false);
+  const [activeDemoSession, setActiveDemoSession] = useState<DemoSession | null>(null);
+  const [expiredDemoSession, setExpiredDemoSession] = useState<DemoSession | null>(null);
+  const [demoRequestsForVisitor, setDemoRequestsForVisitor] = useState<DemoAccessRequest[]>([]);
+  const [isAdminDemoPreview, setIsAdminDemoPreview] = useState<boolean>(false);
+  const [pendingDemoRoleIntent, setPendingDemoRoleIntentState] = useState<UserRole | null>(null);
+  const demoServerOffsetRef = useRef<number>(0);
+  const isDemoLoginIntentRef = useRef<boolean>(false);
+  const pendingDemoRoleRef = useRef<UserRole | null>(null);
+  const pendingRequestAfterAuthRef = useRef<{ reason: string; requestedDurationMinutes: number } | null>(null);
+  const activeDemoSessionRef = useRef<DemoSession | null>(null);
+  activeDemoSessionRef.current = activeDemoSession;
+  const demoExpireTriggeredRef = useRef<boolean>(false);
   const demoBootCheckedRef = useRef(false);
   const isDemoSession = authProvider === 'demo';
+  const setPendingDemoRoleIntent = useCallback((role: UserRole | null) => {
+    pendingDemoRoleRef.current = role;
+    setPendingDemoRoleIntentState(role);
+  }, []);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [sessionRemainingSeconds, setSessionRemainingSeconds] = useState<number>(30 * 60);
   const [sessionWarningOpen, setSessionWarningOpen] = useState(false);
@@ -587,107 +647,236 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        setAuthProvider('firebase');
-        try {
-          const userRef = doc(db, 'users', user.uid);
-        const snap = await getDoc(userRef);
+        if (!user.emailVerified) {
+          // Firestore security rules enforce email_verified == true; wait for verification before loading profile.
+          setAuthReady(true);
+          return;
+        }
+
         const isBootstrap =
           user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified;
-        const nowIso = new Date().toISOString();
+        const demoIntent = isDemoLoginIntentRef.current;
+        const chosenDemoRole = pendingDemoRoleRef.current || 'Executive';
+        try {
+          const userRef = doc(db, 'users', user.uid);
+          const snap = await getDoc(userRef);
+          const nowIso = new Date().toISOString();
 
-        if (!snap.exists()) {
-          const newProfile: UserProfile = {
-            uid: user.uid,
-            tenantId: GOV_TENANT_ID,
-            name: user.displayName || user.email?.split('@')[0] || 'NG3GRIDX User',
-            email: user.email || '',
-            role: isBootstrap ? 'Administrator' : 'Site Engineer',
-            platformRole: isBootstrap ? 'Master Admin' : 'None',
-            organisation: 'NG3GRIDX Infrastructure Ltd',
-            accountStatus: 'Active',
-            assignedProjectIds: [],
-            lastLoginAt: nowIso,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-          await setDoc(userRef, newProfile);
-          await setDoc(doc(db, 'teamDirectory', user.uid), {
-            uid: newProfile.uid,
-            tenantId: GOV_TENANT_ID,
-            name: newProfile.name,
-            role: newProfile.role,
-            platformRole: newProfile.platformRole,
-            organisation: newProfile.organisation,
-            accountStatus: newProfile.accountStatus,
-            assignedProjectIds: [],
-            updatedAt: nowIso,
-          });
-          setProfile(newProfile);
-        } else {
-          const existing = snap.data() as UserProfile;
-          const userTenant = existing.tenantId || GOV_TENANT_ID;
-          const userPlatformRole: PlatformRole = isBootstrap
-            ? 'Master Admin'
-            : existing.platformRole || 'None';
-          // Record last login timestamp (non-blocking)
-          updateDoc(userRef, { lastLoginAt: nowIso }).catch(() => {});
-          if (
-            isBootstrap &&
-            (existing.role !== 'Administrator' || existing.platformRole !== 'Master Admin')
-          ) {
-            await updateDoc(userRef, {
-              role: 'Administrator',
-              platformRole: 'Master Admin',
+          let resolvedProfile: UserProfile;
+          if (!snap.exists()) {
+            const newProfile: UserProfile = {
+              uid: user.uid,
+              tenantId: GOV_TENANT_ID,
+              name: user.displayName || user.email?.split('@')[0] || 'NG3GRIDX User',
+              email: user.email || '',
+              role: isBootstrap ? 'Administrator' : 'Site Engineer',
+              platformRole: isBootstrap ? 'Master Admin' : 'None',
+              organisation: demoIntent ? 'Demo Evaluation Visitor' : 'NG3GRIDX Infrastructure Ltd',
               accountStatus: 'Active',
-              tenantId: userTenant,
+              assignedProjectIds: [],
               lastLoginAt: nowIso,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            await setDoc(userRef, newProfile);
+            await setDoc(doc(db, 'teamDirectory', user.uid), {
+              uid: newProfile.uid,
+              tenantId: GOV_TENANT_ID,
+              name: newProfile.name,
+              role: newProfile.role,
+              platformRole: newProfile.platformRole,
+              organisation: newProfile.organisation,
+              accountStatus: newProfile.accountStatus,
+              assignedProjectIds: [],
               updatedAt: nowIso,
             });
-            await setDoc(
-              doc(db, 'teamDirectory', user.uid),
-              {
-                uid: existing.uid,
-                tenantId: userTenant,
-                name: existing.name,
+            resolvedProfile = newProfile;
+          } else {
+            const existing = snap.data() as UserProfile;
+            const userTenant = existing.tenantId || GOV_TENANT_ID;
+            const userPlatformRole: PlatformRole = isBootstrap
+              ? 'Master Admin'
+              : existing.platformRole || 'None';
+            updateDoc(userRef, { lastLoginAt: nowIso }).catch(() => {});
+            if (
+              isBootstrap &&
+              (existing.role !== 'Administrator' || existing.platformRole !== 'Master Admin')
+            ) {
+              await updateDoc(userRef, {
                 role: 'Administrator',
                 platformRole: 'Master Admin',
-                organisation: existing.organisation || 'NG3GRIDX Infrastructure Ltd',
                 accountStatus: 'Active',
-                assignedProjectIds: existing.assignedProjectIds || [],
+                tenantId: userTenant,
+                lastLoginAt: nowIso,
                 updatedAt: nowIso,
-              },
-              { merge: true }
-            );
-            setProfile({
-              ...existing,
-              role: 'Administrator',
-              platformRole: 'Master Admin',
-              accountStatus: 'Active',
-              tenantId: userTenant,
-              lastLoginAt: nowIso,
-            });
-          } else {
-            if (!isPlatformStaffRole(userPlatformRole)) {
-              setActiveTenantId(userTenant);
+              });
+              await setDoc(
+                doc(db, 'teamDirectory', user.uid),
+                {
+                  uid: existing.uid,
+                  tenantId: userTenant,
+                  name: existing.name,
+                  role: 'Administrator',
+                  platformRole: 'Master Admin',
+                  organisation: existing.organisation || 'NG3GRIDX Infrastructure Ltd',
+                  accountStatus: 'Active',
+                  assignedProjectIds: existing.assignedProjectIds || [],
+                  updatedAt: nowIso,
+                },
+                { merge: true }
+              );
+              resolvedProfile = {
+                ...existing,
+                role: 'Administrator',
+                platformRole: 'Master Admin',
+                accountStatus: 'Active',
+                tenantId: userTenant,
+                lastLoginAt: nowIso,
+              };
+            } else {
+              resolvedProfile = {
+                ...existing,
+                tenantId: userTenant,
+                platformRole: userPlatformRole,
+                lastLoginAt: nowIso,
+              };
             }
-            setProfile({
-              ...existing,
-              tenantId: userTenant,
-              platformRole: userPlatformRole,
-              lastLoginAt: nowIso,
-            });
           }
+
+          const isPermanentAdminAccount =
+            isBootstrap || isPlatformStaffRole(resolvedProfile.platformRole);
+
+          // Check authoritative Firestore demo session record for all non-platform-admin accounts.
+          if (!isPermanentAdminAccount) {
+            const existingDemo = demoIntent
+              ? await ensureAuthoritativeDemoSession(user, chosenDemoRole, resolvedProfile.tenantId || GOV_TENANT_ID)
+              : await getDemoSessionIfExists(user.uid);
+
+            if (existingDemo) {
+              isDemoLoginIntentRef.current = false;
+              pendingDemoRoleRef.current = null;
+              setPendingDemoRoleIntentState(null);
+              demoServerOffsetRef.current = existingDemo.serverOffsetMs;
+              const sess = existingDemo.session;
+
+              // Check if expired or revoked against authoritative server time
+              if (sess.status !== 'active' || existingDemo.serverNowMs >= sess.expiresAtMs) {
+                const finalSess =
+                  sess.status === 'active'
+                    ? await markDemoSessionExpired(sess, resolvedProfile.name)
+                    : sess;
+                const myReqs = await listMyDemoAccessRequests(user.uid);
+                setDemoRequestsForVisitor(myReqs);
+
+                // If user just re-authenticated to submit a queued request, submit it immediately now!
+                const queuedReq = pendingRequestAfterAuthRef.current;
+                if (queuedReq) {
+                  pendingRequestAfterAuthRef.current = null;
+                  try {
+                    const created = await submitDemoAccessRequest({
+                      user,
+                      sessionId: finalSess.sessionId,
+                      previousRole: finalSess.role,
+                      reason: queuedReq.reason,
+                      requestedDurationMinutes: queuedReq.requestedDurationMinutes,
+                      tenantId: finalSess.tenantId,
+                    });
+                    setDemoRequestsForVisitor((prev) => [created, ...prev]);
+                    setSessionNotice('Your request for additional demo access has been submitted for administrator review.');
+                  } catch (reqErr) {
+                    console.warn('Could not submit queued demo access request:', reqErr);
+                  }
+                }
+
+                setActiveDemoSession(null);
+                setExpiredDemoSession(finalSess);
+                setDemoDurationMinutes(DEMO_FIXED_DURATION_MINUTES);
+                setDemoExpiresAt(null);
+                setDemoRemainingSeconds(0);
+                setDemoExpired(true);
+                setIsAdminDemoPreview(false);
+                setProfile(null);
+                setAuthProvider(null);
+                setSessionNotice(finalSess.lastNoticeMessage || DEMO_EXPIRED_MESSAGE);
+                clearWorkspaceData();
+                setAuthReady(true);
+                return;
+              }
+
+              // Session is active & valid — resume exact remaining server time (never reset to 60m!)
+              demoExpireTriggeredRef.current = false;
+              setActiveDemoSession(sess);
+              setExpiredDemoSession(null);
+              setIsAdminDemoPreview(false);
+              setDemoExpired(false);
+              setDemoDurationMinutes(sess.totalGrantedMinutes || DEMO_FIXED_DURATION_MINUTES);
+              setDemoExpiresAt(sess.expiresAtMs);
+              setDemoRemainingSeconds(
+                Math.max(0, Math.ceil((sess.expiresAtMs - existingDemo.serverNowMs) / 1000))
+              );
+              setAuthProvider('demo');
+              setProfile(buildDemoProfile(sess.role, sess.tenantId || GOV_TENANT_ID, user, sess.sessionId));
+              hydrateDemoBundle(sess.role);
+              if (sess.lastNoticeTone === 'approved' || sess.lastNoticeTone === 'extended') {
+                setSessionNotice(null);
+                notify('success', sess.lastNoticeMessage || 'Your demo access was extended by an administrator.');
+              } else if (existingDemo.isNew) {
+                notify('info', `Started 60-minute demo session (${sess.sessionId}) as ${sess.role}.`);
+              } else {
+                notify('info', `Resumed demo session ${sess.sessionId} with original expiration time.`);
+              }
+              const myReqs = await listMyDemoAccessRequests(user.uid);
+              setDemoRequestsForVisitor(myReqs);
+              setAuthReady(true);
+              return;
+            }
+          } else if (demoIntent) {
+            // Permanent Master Admin / Platform Staff testing the demo role view — non-destructive preview
+            isDemoLoginIntentRef.current = false;
+            pendingDemoRoleRef.current = null;
+            setPendingDemoRoleIntentState(null);
+            const expiresAt = Date.now() + DEMO_FIXED_DURATION_MINUTES * 60 * 1000;
+            demoServerOffsetRef.current = 0;
+            demoExpireTriggeredRef.current = false;
+            setIsAdminDemoPreview(true);
+            setActiveDemoSession(null);
+            setExpiredDemoSession(null);
+            setDemoExpired(false);
+            setDemoDurationMinutes(DEMO_FIXED_DURATION_MINUTES);
+            setDemoExpiresAt(expiresAt);
+            setDemoRemainingSeconds(DEMO_FIXED_DURATION_MINUTES * 60);
+            setAuthProvider('demo');
+            setProfile(buildDemoProfile(chosenDemoRole, GOV_TENANT_ID, user, 'ADMIN-PREVIEW'));
+            hydrateDemoBundle(chosenDemoRole);
+            notify('info', `Opened 60-minute Admin Demo Preview as ${chosenDemoRole}.`);
+            setAuthReady(true);
+            return;
+          }
+
+          // Standard permanent workspace account login
+          isDemoLoginIntentRef.current = false;
+          pendingDemoRoleRef.current = null;
+          setPendingDemoRoleIntentState(null);
+          setActiveDemoSession(null);
+          setExpiredDemoSession(null);
+          setDemoExpired(false);
+          setIsAdminDemoPreview(false);
+          setAuthProvider('firebase');
+          if (!isPlatformStaffRole(resolvedProfile.platformRole)) {
+            setActiveTenantId(resolvedProfile.tenantId || GOV_TENANT_ID);
+          }
+          setProfile(resolvedProfile);
+        } catch (err) {
+          console.error('Profile load/create failed:', err);
+          const msg = err instanceof Error ? err.message : String(err);
+          setAuthError(
+            `Signed in, but loading your workspace profile failed: ${msg}`
+          );
+          setProfile(null);
+          setAuthProvider(null);
+        } finally {
+          setAuthReady(true);
         }
-      } catch (err) {
-        console.error('Profile load/create failed:', err);
-        const msg = err instanceof Error ? err.message : String(err);
-        setAuthError(
-          `Signed in with Google, but loading your workspace profile failed: ${msg}`
-        );
-        setProfile(null);
-      } finally {
-        setAuthReady(true);
-      }
       });
     });
     return () => {
@@ -1112,11 +1301,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [activateLaragonSession, notify]
   );
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (opts?: { demoMode?: boolean; demoRole?: UserRole }) => {
     setAuthError(null);
     setSessionNotice(null);
     setSigningIn(true);
     const attemptStart = Date.now();
+    if (opts?.demoMode) {
+      isDemoLoginIntentRef.current = true;
+      pendingDemoRoleRef.current = opts.demoRole || 'Executive';
+      setPendingDemoRoleIntentState(opts.demoRole || 'Executive');
+    } else {
+      isDemoLoginIntentRef.current = false;
+    }
     try {
       await authPersistenceReady;
       // Mark this tab's active session BEFORE signInWithPopup so onAuthStateChanged recognizes the fresh login.
@@ -1129,9 +1325,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // ignore storage restrictions (in-memory ref keeps this login alive)
       }
       await signInWithPopup(auth, googleProvider);
-      notify('success', 'Signed in to NG3GRIDX.');
+      notify('success', opts?.demoMode ? 'Authenticating 60-minute demo access...' : 'Signed in to NG3GRIDX.');
     } catch (err: unknown) {
       activeSessionInMemoryRef.current = false;
+      isDemoLoginIntentRef.current = false;
       try {
         sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
       } catch {
@@ -1161,6 +1358,171 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setSigningIn(false);
     }
   }, [notify]);
+
+  const mapFirebaseEmailError = useCallback((err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    if (code === 'auth/operation-not-allowed') {
+      return 'Email/Password sign-in is not yet enabled in Firebase Console. Open Firebase Console → Authentication → Sign-in method → Email/Password and enable it, or use Continue with Google above.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'An account with this email already exists. Switch to Sign In or use Continue with Google.';
+    }
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return 'Incorrect email address or password. Double-check your details or reset your password.';
+    }
+    if (code === 'auth/invalid-email') {
+      return 'Please enter a valid email address.';
+    }
+    if (code === 'auth/weak-password') {
+      return 'Password is too weak. Use at least 8 characters with letters and numbers.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Too many attempts. Please wait a minute and try again.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Network error while contacting authentication. Check your internet connection.';
+    }
+    return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+  }, []);
+
+  const signInWithFirebaseEmail = useCallback(
+    async (
+      creds: { email: string; password: string },
+      opts?: { demoMode?: boolean; demoRole?: UserRole }
+    ): Promise<boolean> => {
+      setAuthError(null);
+      setSessionNotice(null);
+      setSigningIn(true);
+      const attemptStart = Date.now();
+      if (opts?.demoMode) {
+        isDemoLoginIntentRef.current = true;
+        pendingDemoRoleRef.current = opts.demoRole || 'Executive';
+        setPendingDemoRoleIntentState(opts.demoRole || 'Executive');
+      } else {
+        isDemoLoginIntentRef.current = false;
+      }
+      try {
+        await authPersistenceReady;
+        activeSessionInMemoryRef.current = true;
+        lastActiveRef.current = attemptStart;
+        timeoutTriggeredRef.current = false;
+        try {
+          sessionStorage.setItem(SESSION_ACTIVITY_KEY, String(attemptStart));
+        } catch {
+          // in-memory ref handles restricted storage
+        }
+        const cred = await signInWithEmailAndPassword(auth, creds.email, creds.password);
+        if (!cred.user.emailVerified) {
+          activeSessionInMemoryRef.current = false;
+          isDemoLoginIntentRef.current = false;
+          try {
+            await sendEmailVerification(cred.user);
+          } catch {
+            // ignore resend throttling
+          }
+          try {
+            sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
+          } catch {
+            // ignore
+          }
+          await signOut(auth);
+          setSessionNotice(
+            'Please verify your email address before signing in. We sent a fresh verification link to your inbox.'
+          );
+          return false;
+        }
+        notify('success', opts?.demoMode ? 'Authenticating 60-minute demo access...' : 'Signed in to NG3GRIDX.');
+        return true;
+      } catch (err: unknown) {
+        activeSessionInMemoryRef.current = false;
+        isDemoLoginIntentRef.current = false;
+        try {
+          sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
+        } catch {
+          // ignore
+        }
+        const msg = mapFirebaseEmailError(err);
+        setAuthError(msg);
+        notify('error', msg);
+        return false;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [mapFirebaseEmailError, notify]
+  );
+
+  const registerWithFirebaseEmail = useCallback(
+    async (
+      payload: { name: string; email: string; password: string },
+      opts?: { demoMode?: boolean; demoRole?: UserRole }
+    ): Promise<boolean> => {
+      setAuthError(null);
+      setSessionNotice(null);
+      setSigningIn(true);
+      try {
+        await authPersistenceReady;
+        activeSessionInMemoryRef.current = false;
+        const cred = await createUserWithEmailAndPassword(auth, payload.email, payload.password);
+        try {
+          await updateProfile(cred.user, { displayName: payload.name });
+        } catch {
+          // non-fatal
+        }
+        await sendEmailVerification(cred.user);
+        await signOut(auth);
+        if (opts?.demoMode) {
+          setPendingDemoRoleIntent(opts.demoRole || 'Executive');
+          setSessionNotice(
+            `Demo account created for ${payload.email}. Click the verification link in your inbox, then sign in on this page to start your 60-minute demo.`
+          );
+        } else {
+          setSessionNotice(
+            `Account created for ${payload.email}. Check your inbox and click the verification link before signing in.`
+          );
+        }
+        notify('success', 'Verification email sent! Confirm your email to sign in.');
+        return true;
+      } catch (err: unknown) {
+        const msg = mapFirebaseEmailError(err);
+        setAuthError(msg);
+        notify('error', msg);
+        return false;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [mapFirebaseEmailError, notify, setPendingDemoRoleIntent]
+  );
+
+  const sendFirebasePasswordReset = useCallback(
+    async (rawEmail: string): Promise<boolean> => {
+      setAuthError(null);
+      setSessionNotice(null);
+      const cleanEmail = rawEmail.trim().toLowerCase();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setAuthError('Enter your email address first, then click Forgot password.');
+        return false;
+      }
+      setSigningIn(true);
+      try {
+        await sendPasswordResetEmail(auth, cleanEmail);
+        setSessionNotice(`Password reset link sent to ${cleanEmail} (if an account exists for that email).`);
+        notify('success', 'Password reset email sent.');
+        return true;
+      } catch (err: unknown) {
+        const msg = mapFirebaseEmailError(err);
+        setAuthError(msg);
+        return false;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [mapFirebaseEmailError, notify]
+  );
 
   const clearWorkspaceData = useCallback(() => {
     setProjects([]);
@@ -1221,54 +1583,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startDemoSession = useCallback(
-    (minutes = 30, role: UserRole = 'Executive') => {
-      const cleanMins = sanitizeDemoMinutes(minutes);
+    (_minutes = DEMO_FIXED_DURATION_MINUTES, role: UserRole = 'Executive') => {
       const cleanRole = sanitizeDemoRole(role);
-      const expiresAt = Date.now() + cleanMins * 60 * 1000;
-      setAuthError(null);
-      setSessionNotice(null);
-      setSessionWarningOpen(false);
-      sessionWarningOpenRef.current = false;
-      setDemoExpired(false);
-      setDemoDurationMinutes(cleanMins);
-      setDemoExpiresAt(expiresAt);
-      setDemoRemainingSeconds(cleanMins * 60);
-      writeStoredDemoSession({ expiresAt, durationMinutes: cleanMins, role: cleanRole });
-      setProfile(buildDemoProfile(cleanRole, GOV_TENANT_ID));
-      setAuthProvider('demo');
-      hydrateDemoBundle(cleanRole);
-      const defaultRoute: PageRoute =
-        cleanRole === 'Site Engineer'
-          ? 'projects'
-          : cleanRole === 'Consultant'
-          ? 'review-queue'
-          : cleanRole === 'Finance'
-          ? 'payments'
-          : 'dashboard';
-      setRoute(defaultRoute);
-      setSelectedProjectId(null);
-      setSelectedSiteId(null);
-      notify('info', `Started ${cleanMins}-minute timed demo as ${cleanRole}. No live data is affected.`);
+      // If there is a real permanent admin signed in, allow a non-destructive 60-minute preview.
+      if (firebaseUser && (isMasterAdmin || isPlatformUser)) {
+        const expiresAt = Date.now() + DEMO_FIXED_DURATION_MINUTES * 60 * 1000;
+        demoServerOffsetRef.current = 0;
+        demoExpireTriggeredRef.current = false;
+        setAuthError(null);
+        setSessionNotice(null);
+        setSessionWarningOpen(false);
+        sessionWarningOpenRef.current = false;
+        setIsAdminDemoPreview(true);
+        setActiveDemoSession(null);
+        setExpiredDemoSession(null);
+        setDemoExpired(false);
+        setDemoDurationMinutes(DEMO_FIXED_DURATION_MINUTES);
+        setDemoExpiresAt(expiresAt);
+        setDemoRemainingSeconds(DEMO_FIXED_DURATION_MINUTES * 60);
+        setProfile(buildDemoProfile(cleanRole, GOV_TENANT_ID, firebaseUser, 'ADMIN-PREVIEW'));
+        setAuthProvider('demo');
+        hydrateDemoBundle(cleanRole);
+        const defaultRoute: PageRoute =
+          cleanRole === 'Site Engineer'
+            ? 'projects'
+            : cleanRole === 'Consultant'
+            ? 'review-queue'
+            : cleanRole === 'Finance'
+            ? 'payments'
+            : 'dashboard';
+        setRoute(defaultRoute);
+        setSelectedProjectId(null);
+        setSelectedSiteId(null);
+        notify('info', `Opened 60-minute Admin Demo Preview as ${cleanRole}.`);
+        return;
+      }
+      // Unauthenticated visitors must authenticate so an authoritative 60-minute session is stored in Firestore.
+      setPendingDemoRoleIntent(cleanRole);
+      isDemoLoginIntentRef.current = true;
+      setAuthError('Sign in with Google or email below to activate your authoritative 60-minute demo session.');
     },
-    [hydrateDemoBundle, notify]
+    [firebaseUser, isMasterAdmin, isPlatformUser, hydrateDemoBundle, notify, setPendingDemoRoleIntent]
   );
 
+  // Self-extension by demo visitors is strictly disallowed; only admins may extend sessions in Firestore.
   const extendDemoSession = useCallback(
-    (extraMinutes = 10) => {
-      if (authProviderRef.current !== 'demo') return;
-      const base = Math.max(Date.now(), demoExpiresAt || Date.now());
-      const maxExpiry = Date.now() + 180 * 60 * 1000;
-      const nextExpiry = Math.min(maxExpiry, base + sanitizeDemoMinutes(extraMinutes) * 60 * 1000);
-      const nextDuration = Math.max(demoDurationMinutes, Math.ceil((nextExpiry - Date.now()) / 60000));
-      const role = profile?.role || 'Executive';
-      setDemoExpiresAt(nextExpiry);
-      setDemoDurationMinutes(nextDuration);
-      setDemoRemainingSeconds(Math.max(0, Math.ceil((nextExpiry - Date.now()) / 1000)));
-      setDemoExpired(false);
-      writeStoredDemoSession({ expiresAt: nextExpiry, durationMinutes: nextDuration, role });
-      notify('success', `Demo timer extended by ${extraMinutes} minutes.`);
+    (_extraMinutes = 0) => {
+      notify('info', 'Demo session duration is locked by the server. Submit an additional access request if you need more time.');
     },
-    [demoExpiresAt, demoDurationMinutes, profile?.role, notify]
+    [notify]
   );
 
   const switchDemoRole = useCallback(
@@ -1280,18 +1643,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? {
               ...prev,
               role: cleanRole,
-              platformRole: cleanRole === 'Administrator' ? 'Master Admin' : 'None',
+              platformRole: 'None',
             }
-          : buildDemoProfile(cleanRole, activeTenantId)
+          : buildDemoProfile(cleanRole, activeTenantId, firebaseUser, activeDemoSessionRef.current?.sessionId)
       );
-      if (demoExpiresAt) {
-        writeStoredDemoSession({
-          expiresAt: demoExpiresAt,
-          durationMinutes: demoDurationMinutes,
-          role: cleanRole,
-        });
+      if (activeDemoSessionRef.current) {
+        const current = activeDemoSessionRef.current;
+        setActiveDemoSession({ ...current, role: cleanRole });
+        void updateDemoSessionRole(current, cleanRole);
       }
-      if (!canAccessRoute(cleanRole, route, cleanRole === 'Administrator' ? 'Master Admin' : 'None')) {
+      if (!canAccessRoute(cleanRole, route, 'None')) {
         const fallback: PageRoute =
           cleanRole === 'Site Engineer'
             ? 'projects'
@@ -1302,21 +1663,71 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             : 'dashboard';
         setRoute(fallback);
       }
-      notify('info', `Switched demo perspective to ${cleanRole}.`);
+      notify('info', `Switched demo perspective to ${cleanRole}. Your countdown remains unchanged.`);
     },
-    [activeTenantId, demoExpiresAt, demoDurationMinutes, route, notify]
+    [activeTenantId, firebaseUser, route, notify]
   );
 
   const endDemoSession = useCallback(
     (opts?: { expired?: boolean }) => {
       writeStoredDemoSession(null);
-      setDemoExpiresAt(null);
-      setDemoRemainingSeconds(0);
       if (opts?.expired) {
+        const expiring = activeDemoSessionRef.current;
+        setActiveDemoSession(null);
+        setDemoExpiresAt(null);
+        setDemoRemainingSeconds(0);
         setDemoExpired(true);
+        setIsAdminDemoPreview(false);
         clearWorkspaceData();
+        setAuthProvider(null);
+        setProfile(null);
+        setRoute('dashboard');
+        setSelectedProjectId(null);
+        setSelectedSiteId(null);
+        setSessionNotice(DEMO_EXPIRED_MESSAGE);
+        if (expiring) {
+          setExpiredDemoSession({ ...expiring, status: 'expired', expiredAtMs: Date.now() });
+          void markDemoSessionExpired(expiring, expiring.name).finally(() => {
+            // Keep auth session locked out; redirect straight to login/demo expired view.
+            activeSessionInMemoryRef.current = false;
+            try {
+              sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
+            } catch {
+              // ignore
+            }
+            void signOut(auth).catch(() => {});
+          });
+        }
         return;
       }
+
+      // If permanent admin was only previewing, return straight to their real workspace
+      if (isAdminDemoPreview && firebaseUser) {
+        setIsAdminDemoPreview(false);
+        setDemoExpiresAt(null);
+        setDemoRemainingSeconds(0);
+        setDemoExpired(false);
+        setAuthProvider('firebase');
+        void getDoc(doc(db, 'users', firebaseUser.uid)).then((s) => {
+          if (s.exists()) {
+            setProfile(s.data() as UserProfile);
+          }
+        });
+        setRoute('dashboard');
+        notify('info', 'Exited Admin Demo Preview back to your workspace.');
+        return;
+      }
+
+      activeSessionInMemoryRef.current = false;
+      try {
+        sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
+      } catch {
+        // ignore
+      }
+      setDemoExpiresAt(null);
+      setDemoRemainingSeconds(0);
+      setActiveDemoSession(null);
+      setIsAdminDemoPreview(false);
       setDemoExpired(false);
       setAuthProvider(null);
       setProfile(null);
@@ -1324,60 +1735,131 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setRoute('dashboard');
       setSelectedProjectId(null);
       setSelectedSiteId(null);
-      setSessionNotice('Timed demo session ended. All temporary preview data has been cleared.');
+      if (firebaseUser) {
+        void signOut(auth).catch(() => {});
+      }
+      setSessionNotice('Signed out of demo session. Your countdown continues running and signing back in retrieves the original expiration time.');
     },
-    [clearWorkspaceData]
+    [clearWorkspaceData, isAdminDemoPreview, firebaseUser, notify]
   );
 
-  // Restore stored demo session or auto-launch from ?demo=1&minutes=30&role=Executive
+  const submitExpiredDemoRequest = useCallback(
+    async (payload: { reason: string; requestedDurationMinutes: number }): Promise<boolean> => {
+      const cleanReason = payload.reason.trim();
+      if (cleanReason.length < 5) {
+        notify('error', 'Please briefly explain why you need additional demo access.');
+        return false;
+      }
+      const sess = expiredDemoSession;
+      if (!sess) {
+        notify('error', 'No expired demo session found for this account.');
+        return false;
+      }
+      const currentFbUser = auth.currentUser;
+      if (!currentFbUser || !currentFbUser.emailVerified) {
+        // Queue the request and prompt verification via sign-in
+        pendingRequestAfterAuthRef.current = {
+          reason: cleanReason,
+          requestedDurationMinutes: payload.requestedDurationMinutes,
+        };
+        setAuthError('Please verify your identity by signing in with your demo email or Google to submit this request.');
+        return false;
+      }
+      try {
+        const created = await submitDemoAccessRequest({
+          user: currentFbUser,
+          sessionId: sess.sessionId,
+          previousRole: sess.role,
+          reason: cleanReason,
+          requestedDurationMinutes: payload.requestedDurationMinutes,
+          tenantId: sess.tenantId,
+        });
+        setDemoRequestsForVisitor((prev) => [created, ...prev]);
+        notify('success', 'Additional access request submitted. An administrator will review it shortly.');
+        setSessionNotice('Your request for additional demo access has been submitted for administrator review.');
+        // Ensure visitor remains signed out after filing the request
+        activeSessionInMemoryRef.current = false;
+        try {
+          sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
+        } catch {
+          // ignore
+        }
+        await signOut(auth).catch(() => {});
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not submit request.';
+        notify('error', msg);
+        return false;
+      }
+    },
+    [expiredDemoSession, notify]
+  );
+
+  const dismissDemoExpired = useCallback(() => {
+    setDemoExpired(false);
+    setExpiredDemoSession(null);
+    setAuthError(null);
+  }, []);
+
+  const clearExpiredDemoForNewSignup = useCallback(async () => {
+    activeSessionInMemoryRef.current = false;
+    isDemoLoginIntentRef.current = true;
+    try {
+      sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
+    } catch {
+      // ignore
+    }
+    setDemoExpired(false);
+    setExpiredDemoSession(null);
+    setActiveDemoSession(null);
+    setDemoRequestsForVisitor([]);
+    setAuthProvider(null);
+    setProfile(null);
+    setAuthError(null);
+    setSessionNotice('Register a new email address below to start a fresh 60-minute demo session.');
+    clearWorkspaceData();
+    await signOut(auth).catch(() => {});
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('view', 'demo');
+      url.searchParams.set('mode', 'signup');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, [clearWorkspaceData]);
+
+  // Handle ?demo=1&role=... deep links cleanly (routes through authoritative ?view=demo sign-in gate)
   useEffect(() => {
     if (!authReady || demoBootCheckedRef.current || authProviderRef.current) return;
     demoBootCheckedRef.current = true;
     if (typeof window === 'undefined') return;
 
+    // Clear any legacy local-only demo session cache so only Firestore-authoritative sessions apply.
+    writeStoredDemoSession(null);
+
     const params = new URLSearchParams(window.location.search);
     const demoFlag = params.get('demo');
     if (demoFlag && demoFlag !== '0' && demoFlag.toLowerCase() !== 'false') {
-      const requestedMins = sanitizeDemoMinutes(
-        demoFlag === '1' || demoFlag.toLowerCase() === 'true'
-          ? Number(params.get('minutes') || 30)
-          : Number(demoFlag)
-      );
       const requestedRole = sanitizeDemoRole(params.get('role'));
-      const cleanUrl = new URL(window.location.href);
-      cleanUrl.searchParams.delete('demo');
-      cleanUrl.searchParams.delete('minutes');
-      cleanUrl.searchParams.delete('role');
-      window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-      startDemoSession(requestedMins, requestedRole);
-      return;
+      setPendingDemoRoleIntent(requestedRole);
+      isDemoLoginIntentRef.current = true;
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete('demo');
+      nextUrl.searchParams.delete('minutes');
+      nextUrl.searchParams.delete('role');
+      nextUrl.searchParams.set('view', 'demo');
+      window.history.replaceState({}, '', nextUrl.pathname + nextUrl.search + nextUrl.hash);
     }
+  }, [authReady, setPendingDemoRoleIntent]);
 
-    const stored = readStoredDemoSession();
-    if (!stored) return;
-    const remaining = Math.ceil((stored.expiresAt - Date.now()) / 1000);
-    if (remaining <= 0) {
-      writeStoredDemoSession(null);
-      setDemoDurationMinutes(stored.durationMinutes);
-      setDemoExpired(true);
-      return;
-    }
-    setDemoDurationMinutes(stored.durationMinutes);
-    setDemoExpiresAt(stored.expiresAt);
-    setDemoRemainingSeconds(remaining);
-    setDemoExpired(false);
-    setProfile(buildDemoProfile(stored.role, GOV_TENANT_ID));
-    setAuthProvider('demo');
-    hydrateDemoBundle(stored.role);
-  }, [authReady, startDemoSession, hydrateDemoBundle]);
-
-  // Live 1-second countdown ticker for active timed demo sessions
+  // Live 1-second countdown ticker synchronized to authoritative Firestore server clock offset
   useEffect(() => {
     if (authProvider !== 'demo' || !demoExpiresAt || demoExpired) return;
     const tick = () => {
-      const remaining = Math.max(0, Math.ceil((demoExpiresAt - Date.now()) / 1000));
+      const estimatedServerNow = Date.now() + demoServerOffsetRef.current;
+      const remaining = Math.max(0, Math.ceil((demoExpiresAt - estimatedServerNow) / 1000));
       setDemoRemainingSeconds(remaining);
-      if (remaining === 0) {
+      if (remaining === 0 && !demoExpireTriggeredRef.current) {
+        demoExpireTriggeredRef.current = true;
         endDemoSession({ expired: true });
       }
     };
@@ -2907,9 +3389,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     authReady,
     authProvider,
     isDemoSession,
+    isAdminDemoPreview,
+    activeDemoSession,
+    expiredDemoSession,
+    demoRequestsForVisitor,
     demoRemainingSeconds,
     demoDurationMinutes,
     demoExpired,
+    pendingDemoRoleIntent,
+    setPendingDemoRoleIntent,
+    submitExpiredDemoRequest,
+    dismissDemoExpired,
+    clearExpiredDemoForNewSignup,
     isAuthenticated,
     firebaseUser,
     profile,
@@ -2967,6 +3458,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     signInWithLaragon,
     registerWithLaragon,
     signInWithGoogle,
+    signInWithFirebaseEmail,
+    registerWithFirebaseEmail,
+    sendFirebasePasswordReset,
     startDemoSession,
     extendDemoSession,
     switchDemoRole,

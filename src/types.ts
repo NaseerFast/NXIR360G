@@ -501,3 +501,76 @@ export type PageRoute =
   | 'users'
   | 'settings'
   | 'master-admin';
+
+export type DemoSessionStatus = 'active' | 'expired' | 'revoked';
+export type DemoRequestStatus = 'Pending' | 'Approved' | 'Rejected';
+export type DemoNoticeTone = 'approved' | 'rejected' | 'revoked' | 'extended' | '';
+
+export interface DemoSession {
+  uid: string;
+  sessionId: string;
+  email: string;
+  name: string;
+  organisation?: string;
+  role: UserRole;
+  durationMinutes: number;
+  totalGrantedMinutes: number;
+  extensionCount: number;
+  status: DemoSessionStatus;
+  tenantId?: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  lastSeenAtMs?: number;
+  expiredAtMs?: number | null;
+  revokedAtMs?: number | null;
+  revokedBy?: string;
+  lastExtendedBy?: string;
+  lastExtendedAtMs?: number | null;
+  lastNoticeMessage?: string;
+  lastNoticeTone?: DemoNoticeTone;
+}
+
+export interface DemoAccessRequest {
+  id: string;
+  uid: string;
+  email: string;
+  name: string;
+  sessionId: string;
+  previousRole: UserRole;
+  reason: string;
+  status: DemoRequestStatus;
+  requestedDurationMinutes: number;
+  grantedDurationMinutes?: number;
+  adminNote?: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  createdAtMs: number;
+  reviewedAtMs?: number | null;
+  visitorNotified?: boolean;
+  tenantId?: string;
+}
+
+export interface DemoAuditLog {
+  id: string;
+  action:
+    | 'SESSION_CREATED'
+    | 'SESSION_EXPIRED'
+    | 'SESSION_REVOKED'
+    | 'SESSION_EXTENDED'
+    | 'REQUEST_SUBMITTED'
+    | 'REQUEST_APPROVED'
+    | 'REQUEST_REJECTED'
+    | 'ROLE_SWITCHED'
+    | 'ACCESS_REACTIVATED';
+  sessionId: string;
+  targetUid: string;
+  targetEmail: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: string;
+  details: string;
+  previousValue?: string;
+  newValue?: string;
+  createdAtMs: number;
+}
+

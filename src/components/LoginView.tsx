@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   MapPin,
@@ -12,12 +12,19 @@ import {
   Database,
   Settings2,
   Check,
+  Compass,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { laragonMysqlService } from '../services/laragonMysqlService';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import { SafeImage } from './ui/Primitives';
-import { DemoExpiredModal, DemoLauncherCard } from './DemoSessionUI';
+import { DemoExpiredModal } from './DemoSessionUI';
+import { DemoLauncherView } from './DemoLauncherView';
+
+function readInitialAuthView(): 'login' | 'demo' {
+  if (typeof window === 'undefined') return 'login';
+  return new URLSearchParams(window.location.search).get('view') === 'demo' ? 'demo' : 'login';
+}
 
 export function LoginView() {
   const { tenants } = useTenant();
@@ -25,6 +32,9 @@ export function LoginView() {
     signInWithLaragon,
     registerWithLaragon,
     signInWithGoogle,
+    signInWithFirebaseEmail,
+    registerWithFirebaseEmail,
+    sendFirebasePasswordReset,
     signingIn,
     authError,
     clearAuthError,
@@ -34,8 +44,14 @@ export function LoginView() {
     endDemoSession,
     demoExpired,
     demoDurationMinutes,
+    expiredDemoSession,
+    demoRequestsForVisitor,
+    submitExpiredDemoRequest,
+    clearExpiredDemoForNewSignup,
+    dismissDemoExpired,
   } = useApp();
 
+  const [view, setView] = useState<'login' | 'demo'>(readInitialAuthView);
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -52,6 +68,24 @@ export function LoginView() {
   const [testingEndpoint, setTestingEndpoint] = useState(false);
 
   const displayError = localError || authError;
+
+  useEffect(() => {
+    const onPopState = () => setView(readInitialAuthView());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const switchView = (next: 'login' | 'demo') => {
+    setView(next);
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (next === 'demo') {
+      url.searchParams.set('view', 'demo');
+    } else {
+      url.searchParams.delete('view');
+    }
+    window.history.pushState({}, '', url.toString());
+  };
 
   const handleSaveEndpoint = async () => {
     setEndpointStatusMsg(null);
@@ -112,7 +146,11 @@ export function LoginView() {
         setLocalError('Please enter your password.');
         return;
       }
-      await signInWithLaragon({ email: cleanEmail, password });
+      if (endpointUrl) {
+        await signInWithLaragon({ email: cleanEmail, password });
+      } else {
+        await signInWithFirebaseEmail({ email: cleanEmail, password });
+      }
       return;
     }
 
@@ -130,14 +168,39 @@ export function LoginView() {
       return;
     }
 
-    await registerWithLaragon({
-      name: name.trim(),
-      email: cleanEmail,
-      password,
-      organisation: organisation.trim() || undefined,
-      tenantId,
-    });
+    if (endpointUrl) {
+      await registerWithLaragon({
+        name: name.trim(),
+        email: cleanEmail,
+        password,
+        organisation: organisation.trim() || undefined,
+        tenantId,
+      });
+    } else {
+      const ok = await registerWithFirebaseEmail({
+        name: name.trim(),
+        email: cleanEmail,
+        password,
+      });
+      if (ok) {
+        setPassword('');
+        setConfirmPassword('');
+        setMode('login');
+      }
+    }
   };
+
+  if (view === 'demo') {
+    return (
+      <DemoLauncherView
+        onBackToSignIn={() => switchView('login')}
+        onStartDemo={(mins, role) => startDemoSession(mins, role)}
+        onEndDemo={() => endDemoSession()}
+        demoExpired={demoExpired}
+        demoDurationMinutes={demoDurationMinutes}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f5f7fa] grid lg:grid-cols-12">
@@ -207,7 +270,7 @@ export function LoginView() {
               {mode === 'login' ? 'Sign in to workspace' : 'Create your account'}
             </h2>
             <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Sign in or create your NG3GRIDX account instantly with Google, or launch a timed client demo.
+              Sign in with Google or your workspace email and password.
             </p>
           </div>
 
@@ -253,15 +316,13 @@ export function LoginView() {
             <span>{signingIn ? 'Opening Google Sign-In...' : 'Continue with Google'}</span>
           </button>
 
-          <DemoLauncherCard onStartDemo={(mins, role) => startDemoSession(mins, role)} />
-
           <div className="relative py-0.5">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-slate-200" />
             </div>
             <div className="relative flex justify-center">
               <span className="bg-white px-2.5 text-[11px] text-slate-400">
-                or workspace email &amp; password (SQL API)
+                {endpointUrl ? 'or workspace email & password (SQL API)' : 'or email & password'}
               </span>
             </div>
           </div>
@@ -291,53 +352,6 @@ export function LoginView() {
               Create Account
             </button>
           </div>
-
-          {!endpointUrl && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-900 leading-relaxed space-y-1.5">
-              <p>
-                <strong>SQL API URL needed for email/password login.</strong> Use{' '}
-                <strong>Continue with Google</strong> above for instant workspace access, or connect your Node.js / Laragon backend URL.
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowEndpointConfig((v) => !v)}
-                className="inline-flex items-center gap-1 font-semibold text-amber-950 underline hover:text-amber-800 cursor-pointer"
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                {showEndpointConfig ? 'Hide API URL setup' : 'Set API URL now'}
-              </button>
-            </div>
-          )}
-
-          {showEndpointConfig && (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-              <label htmlFor="login-api-url" className="block text-[11px] font-semibold text-slate-700">
-                Node.js / Laragon API Endpoint URL
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  id="login-api-url"
-                  type="url"
-                  value={draftEndpoint}
-                  onChange={(e) => setDraftEndpoint(e.target.value)}
-                  placeholder="https://your-api.example.com/api"
-                  className="flex-1 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600 font-mono"
-                />
-                <button
-                  type="button"
-                  disabled={testingEndpoint}
-                  onClick={() => void handleSaveEndpoint()}
-                  className="h-9 inline-flex items-center gap-1 px-3 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-lg cursor-pointer shrink-0"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  {testingEndpoint ? 'Testing...' : 'Save'}
-                </button>
-              </div>
-              {endpointStatusMsg && (
-                <p className="text-[11px] text-slate-700 leading-snug">{endpointStatusMsg}</p>
-              )}
-            </div>
-          )}
 
           <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
             {mode === 'signup' && (
@@ -374,7 +388,7 @@ export function LoginView() {
               />
             </div>
 
-            {mode === 'signup' && (
+            {mode === 'signup' && endpointUrl && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="auth-org" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -410,9 +424,21 @@ export function LoginView() {
             )}
 
             <div>
-              <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700 mb-1">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700">
+                  Password
+                </label>
+                {mode === 'login' && !endpointUrl && (
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void sendFirebasePasswordReset(email)}
+                    className="text-[11px] font-medium text-amber-800 hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
               <div className="relative">
                 <input
                   id="auth-password"
@@ -455,7 +481,7 @@ export function LoginView() {
 
             <button
               type="submit"
-              disabled={signingIn || !endpointUrl}
+              disabled={signingIn}
               className="w-full h-10 flex items-center justify-center gap-2 px-4 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-50 text-slate-900 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
             >
               <span>
@@ -465,45 +491,116 @@ export function LoginView() {
                     : 'Creating account...'
                   : mode === 'login'
                   ? 'Sign In with Email'
-                  : 'Create SQL Account'}
+                  : 'Create Account'}
               </span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
 
-          {endpointUrl && (
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-              <div className="flex items-center gap-1.5 font-mono min-w-0">
-                <Database className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                <span className="truncate" title={endpointUrl}>
-                  {endpointUrl}
-                </span>
+          {/* Optional External SQL API Config (Collapsed by Default) */}
+          <div className="space-y-2">
+            {endpointUrl ? (
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <div className="flex items-center gap-1.5 font-mono min-w-0">
+                  <Database className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                  <span className="truncate" title={endpointUrl}>
+                    {endpointUrl}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowEndpointConfig((v) => !v)}
+                  className="text-slate-600 hover:text-slate-900 underline shrink-0 cursor-pointer"
+                >
+                  {showEndpointConfig ? 'Hide' : 'Change'}
+                </button>
               </div>
+            ) : (
               <button
                 type="button"
                 onClick={() => setShowEndpointConfig((v) => !v)}
-                className="text-slate-600 hover:text-slate-900 underline shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
               >
-                {showEndpointConfig ? 'Hide' : 'Change'}
+                <Settings2 className="w-3.5 h-3.5" />
+                {showEndpointConfig ? 'Hide external SQL API setup' : 'Connect optional Node.js / Laragon SQL API'}
               </button>
-            </div>
-          )}
+            )}
 
-          <div className="border-t border-slate-200 pt-4 space-y-2.5">
+            {showEndpointConfig && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <label htmlFor="login-api-url" className="block text-[11px] font-semibold text-slate-700">
+                  Node.js / Laragon API Endpoint URL (optional)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="login-api-url"
+                    type="url"
+                    value={draftEndpoint}
+                    onChange={(e) => setDraftEndpoint(e.target.value)}
+                    placeholder="https://your-api.example.com/api"
+                    className="flex-1 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600 font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={testingEndpoint}
+                    onClick={() => void handleSaveEndpoint()}
+                    className="h-9 inline-flex items-center gap-1 px-3 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-lg cursor-pointer shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {testingEndpoint ? 'Testing...' : 'Save'}
+                  </button>
+                </div>
+                {endpointStatusMsg && (
+                  <p className="text-[11px] text-slate-700 leading-snug">{endpointStatusMsg}</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-slate-200 pt-4 space-y-3">
             <div className="flex items-start gap-2 text-[11px] text-slate-600">
               <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
               <span>
                 Sessions use in-memory Bearer tokens with automatic inactivity timeout and role-based route protection.
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => switchView('demo')}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-amber-600/10 border border-amber-600/20 text-amber-700 flex items-center justify-center shrink-0">
+                  <Compass className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900">
+                    Evaluating NG3GRIDX?
+                  </div>
+                  <div className="text-[11px] text-slate-600 truncate">
+                    Try the interactive sandbox — no login needed
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-slate-900 group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
           </div>
         </div>
       </div>
       <DemoExpiredModal
         open={demoExpired}
-        durationMinutes={demoDurationMinutes}
-        onRestart={(mins, role) => startDemoSession(mins, role)}
-        onExitToLogin={() => endDemoSession()}
+        expiredSession={expiredDemoSession}
+        visitorRequests={demoRequestsForVisitor}
+        onSubmitRequest={submitExpiredDemoRequest}
+        onRegisterAnotherEmail={async () => {
+          await clearExpiredDemoForNewSignup();
+          switchView('demo');
+        }}
+        onExitToLogin={() => {
+          dismissDemoExpired();
+          endDemoSession();
+        }}
       />
     </div>
   );

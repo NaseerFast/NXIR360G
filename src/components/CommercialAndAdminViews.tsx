@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Download, Printer, Save, Search, MapPin, ShieldCheck, Check, Minus, FileText } from 'lucide-react';
+import { Plus, Download, Printer, Save, Search, MapPin, ShieldCheck, Check, Minus, FileText, Timer, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import { DatabaseBridgeSettings } from './DatabaseBridgeSettings';
 import { PortfolioPdfBrief } from './PortfolioPdfBrief';
+import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
 import { getCustomPmtilesUrl, setCustomPmtilesUrl } from '../config/mapConfig';
 import {
   ALL_ROLES,
@@ -616,6 +617,7 @@ export function ReportsView() {
 
 export function UsersAdminView() {
   const { usersAdminList, teamDirectory, projects, canAdmin, updateUserAdmin, profile } = useApp();
+  const [adminTab, setAdminTab] = useState<'users' | 'demo-access'>('users');
   const [assigningUid, setAssigningUid] = useState<string | null>(null);
   const [selectedProjIds, setSelectedProjIds] = useState<string[]>([]);
 
@@ -634,11 +636,40 @@ export function UsersAdminView() {
         title="User & Role Administration"
         subtitle={
           canAdmin
-            ? 'Manage authenticated user roles, account statuses, and project assignments.'
+            ? 'Manage authenticated user roles, account statuses, project assignments, and 60-minute demo access.'
             : 'Directory view. Administrator privileges are required to modify roles or access levels.'
         }
       />
 
+      {canAdmin && (
+        <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit">
+          <button
+            type="button"
+            onClick={() => setAdminTab('users')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+              adminTab === 'users' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            Team Users ({rows.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminTab('demo-access')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+              adminTab === 'demo-access' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Timer className="w-3.5 h-3.5" />
+            Demo Access Management
+          </button>
+        </div>
+      )}
+
+      {adminTab === 'demo-access' && canAdmin ? (
+        <DemoAccessManagementPanel />
+      ) : (
+        <>
       <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
@@ -777,6 +808,8 @@ export function UsersAdminView() {
           </div>
         </div>
       </Modal>
+        </>
+      )}
     </div>
   );
 }
