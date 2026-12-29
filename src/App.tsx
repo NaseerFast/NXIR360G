@@ -37,6 +37,7 @@ import {
   SessionTimerBadge,
   SessionWarningModal,
 } from './components/AuthGuards';
+import { DemoExpiredModal, DemoSessionBar } from './components/DemoSessionUI';
 import type { PageRoute, UserRole } from './types';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoginView } from './components/LoginView';
@@ -176,6 +177,14 @@ function WorkspaceShell() {
     sessionWarningOpen,
     extendSession,
     refreshAllData,
+    isDemoSession,
+    demoRemainingSeconds,
+    demoDurationMinutes,
+    demoExpired,
+    startDemoSession,
+    extendDemoSession,
+    switchDemoRole,
+    endDemoSession,
   } = useApp();
 
   const {
@@ -188,7 +197,7 @@ function WorkspaceShell() {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const canSwitchTenant = isPlatformUser;
+  const canSwitchTenant = isPlatformUser || isDemoSession;
 
   if (!authReady) {
     return (
@@ -387,7 +396,9 @@ function WorkspaceShell() {
       </nav>
 
       <div className="p-3 border-t border-slate-800 space-y-2.5 shrink-0">
-        <SessionTimerBadge remainingSeconds={sessionRemainingSeconds} onExtend={extendSession} />
+        {!isDemoSession && (
+          <SessionTimerBadge remainingSeconds={sessionRemainingSeconds} onExtend={extendSession} />
+        )}
         <div className="flex items-center justify-between gap-2 pt-1">
           <div className="min-w-0">
             <div className="text-xs font-semibold text-white truncate">{profile.name}</div>
@@ -438,6 +449,15 @@ function WorkspaceShell() {
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
+        {isDemoSession && (
+          <DemoSessionBar
+            remainingSeconds={demoRemainingSeconds}
+            activeRole={activeRole}
+            onSwitchRole={switchDemoRole}
+            onExtend={extendDemoSession}
+            onEndDemo={() => endDemoSession()}
+          />
+        )}
         {/* Top Bar */}
         <header className="h-14 bg-white border-b border-slate-200 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -612,10 +632,16 @@ function WorkspaceShell() {
 
       <OfflineIndicator />
       <SessionWarningModal
-        open={sessionWarningOpen}
+        open={sessionWarningOpen && !isDemoSession}
         remainingSeconds={sessionRemainingSeconds}
         onExtend={extendSession}
         onLogout={logout}
+      />
+      <DemoExpiredModal
+        open={demoExpired}
+        durationMinutes={demoDurationMinutes}
+        onRestart={(mins, role) => startDemoSession(mins, role)}
+        onExitToLogin={() => endDemoSession()}
       />
 
       {/* Toast Stack */}

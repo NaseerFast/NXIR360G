@@ -15,6 +15,7 @@ import { useApp } from '../context/AppContext';
 import { laragonMysqlService } from '../services/laragonMysqlService';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import { SafeImage } from './ui/Primitives';
+import { DemoExpiredModal, DemoLauncherCard } from './DemoSessionUI';
 
 export function LoginView() {
   const { tenants } = useTenant();
@@ -27,6 +28,10 @@ export function LoginView() {
     clearAuthError,
     sessionNotice,
     clearSessionNotice,
+    startDemoSession,
+    endDemoSession,
+    demoExpired,
+    demoDurationMinutes,
   } = useApp();
 
   const [mode, setMode] = useState<'login' | 'signup'>('login');
@@ -159,8 +164,19 @@ export function LoginView() {
               {mode === 'login' ? 'Sign in to workspace' : 'Create your account'}
             </h2>
             <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Authenticates directly against your Laragon MySQL server.
+              Sign in with Google or your workspace account, or launch a timed client demo below.
             </p>
+          </div>
+
+          <DemoLauncherCard onStartDemo={(mins, role) => startDemoSession(mins, role)} />
+
+          <div className="relative py-0.5">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-slate-200" />
+            </div>
+            <div className="relative flex justify-center">
+              <span className="bg-white px-2.5 text-[11px] text-slate-400">or sign in</span>
+            </div>
           </div>
 
           {/* Mode Tabs */}
@@ -348,12 +364,14 @@ export function LoginView() {
             </button>
           </form>
 
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-mono truncate">
-            <Database className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-            <span className="truncate" title={endpointUrl}>
-              {endpointUrl}
-            </span>
-          </div>
+          {endpointUrl && (
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-mono truncate">
+              <Database className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              <span className="truncate" title={endpointUrl}>
+                {endpointUrl}
+              </span>
+            </div>
+          )}
 
           <div className="relative py-1">
             <div className="absolute inset-0 flex items-center">
@@ -389,6 +407,12 @@ export function LoginView() {
           </div>
         </div>
       </div>
+      <DemoExpiredModal
+        open={demoExpired}
+        durationMinutes={demoDurationMinutes}
+        onRestart={(mins, role) => startDemoSession(mins, role)}
+        onExitToLogin={() => endDemoSession()}
+      />
     </div>
   );
 }
