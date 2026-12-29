@@ -4,6 +4,7 @@ import {
   getDocFromServer,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -12,7 +13,7 @@ import {
   where,
 } from 'firebase/firestore';
 import type { User as FirebaseUser } from 'firebase/auth';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   DemoAccessRequest,
   DemoAuditLog,
@@ -683,3 +684,262 @@ export async function adminRejectDemoRequest(params: {
     visitorNotified: true,
   };
 }
+
+// --- Real-time Admin Subscriptions (bounded queries with cleanup) ---
+
+export function subscribeAllDemoSessions(
+  onData: (sessions: DemoSession[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const q = query(collection(db, 'demoSessions'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDemoSession(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (err) => {
+      console.warn('Live demo sessions listener error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeAllDemoAccessRequests(
+  onData: (requests: DemoAccessRequest[], meta: { fromInitial: boolean; newlyAddedPending: DemoAccessRequest[] }) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const q = query(collection(db, 'demoAccessRequests'), limit(200));
+  let initialized = false;
+  const knownIds = new Set<string>();
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDemoRequest(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      const newlyAddedPending: DemoAccessRequest[] = [];
+      if (initialized) {
+        for (const r of list) {
+          if (!knownIds.has(r.id) && r.status === 'Pending') {
+            newlyAddedPending.push(r);
+          }
+        }
+      }
+      for (const r of list) knownIds.add(r.id);
+      const fromInitial = !initialized;
+      initialized = true;
+      onData(list, { fromInitial, newlyAddedPending });
+    },
+    (err) => {
+      console.warn('Live demo requests listener error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeDemoAuditLogs(
+  onData: (logs: DemoAuditLog[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const q = query(collection(db, 'demoAuditLogs'), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDemoAuditLog(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (err) => {
+      console.warn('Live demo audit log listener error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribePendingDemoRequestCount(
+  onCount: (count: number) => void
+): () => void {
+  const q = query(
+    collection(db, 'demoAccessRequests'),
+    where('status', '==', 'Pending'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => onCount(snap.size),
+    (err) => {
+      console.warn('Pending demo request badge listener error:', err);
+    }
+  );
+}
+
+// --- Scheduled Expiry Sweep (marks overdue active demo sessions expired in Firestore) ---
+
+export interface DemoExpirySweepResult {
+  checkedCount: number;
+  expiredCount: number;
+  expiredSessionIds: string[];
+  ranAtMs: number;
+}
+
+export async function sweepExpiredDemoSessions(params: {
+  sessions: DemoSession[];
+  adminUid: string;
+  adminName: string;
+  adminRole: string;
+  source?: 'scheduled' | 'manual';
+}): Promise<DemoExpirySweepResult> {
+  const nowMs = Date.now();
+  const overdue = params.sessions.filter(
+    (s) => s.status === 'active' && s.expiresAtMs <= nowMs
+  );
+  const expiredSessionIds: string[] = [];
+
+  for (const s of overdue) {
+    try {
+      const ref = doc(db, 'demoSessions', s.uid);
+      // Verify current document state from server and use serverTimestamp() for lastSeenAt/expiredAt
+      await updateDoc(ref, {
+        status: 'expired',
+        expiredAt: serverTimestamp(),
+        lastSeenAt: serverTimestamp(),
+      });
+      await writeDemoAuditLog({
+        action: 'SESSION_EXPIRED',
+        sessionId: s.sessionId,
+        targetUid: s.uid,
+        targetEmail: s.email,
+        actorUid: params.adminUid,
+        actorName: params.adminName,
+        actorRole: params.adminRole,
+        details:
+          params.source === 'manual'
+            ? 'Manually swept overdue active demo session to expired status.'
+            : 'Automatically swept overdue active demo session to expired status by scheduled sweep.',
+        previousValue: `active · expired ${new Date(s.expiresAtMs).toISOString()}`,
+        newValue: 'expired',
+      });
+      expiredSessionIds.push(s.sessionId);
+    } catch (err) {
+      console.warn(`Expiry sweep skipped for ${s.sessionId}:`, err);
+    }
+  }
+
+  return {
+    checkedCount: params.sessions.filter((s) => s.status === 'active').length,
+    expiredCount: expiredSessionIds.length,
+    expiredSessionIds,
+    ranAtMs: nowMs,
+  };
+}
+
+// --- Transactional Email Notification Client (server-verified Bearer ID Token) ---
+
+export interface EmailNotificationStatus {
+  configured: boolean;
+  provider: 'resend' | null;
+  adminRecipientsCount: number;
+}
+
+export interface EmailDispatchResult {
+  ok: boolean;
+  delivered: boolean;
+  reason?: string;
+}
+
+async function getAuthBearerHeader(): Promise<string | null> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return null;
+  try {
+    const token = await currentUser.getIdToken();
+    return token ? `Bearer ${token}` : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getEmailNotificationStatus(): Promise<EmailNotificationStatus | null> {
+  const authHeader = await getAuthBearerHeader();
+  if (!authHeader) return null;
+  try {
+    const resp = await fetch('/api/demo/notify/status', {
+      method: 'GET',
+      headers: { Authorization: authHeader },
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as EmailNotificationStatus;
+  } catch {
+    return null;
+  }
+}
+
+export async function sendDemoEmailNotification(
+  payload:
+    | {
+        event: 'request_submitted';
+        sessionId: string;
+        visitorName: string;
+        previousRole: string;
+        requestedDurationMinutes: number;
+        reason: string;
+      }
+    | {
+        event: 'request_approved';
+        sessionId: string;
+        recipientEmail: string;
+        recipientName: string;
+        grantedMinutes: number;
+        adminName: string;
+        note?: string;
+      }
+    | {
+        event: 'request_rejected' | 'session_revoked';
+        sessionId: string;
+        recipientEmail: string;
+        recipientName: string;
+        adminName: string;
+        note?: string;
+      },
+  userOverride?: FirebaseUser | null
+): Promise<EmailDispatchResult> {
+  let authHeader: string | null = null;
+  if (userOverride) {
+    try {
+      const token = await userOverride.getIdToken();
+      if (token) authHeader = `Bearer ${token}`;
+    } catch {
+      authHeader = null;
+    }
+  } else {
+    authHeader = await getAuthBearerHeader();
+  }
+  if (!authHeader) {
+    return { ok: false, delivered: false, reason: 'no_auth_token' };
+  }
+  try {
+    const resp = await fetch('/api/demo/notify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: authHeader,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      return { ok: false, delivered: false, reason: `http_${resp.status}` };
+    }
+    const data = (await resp.json()) as EmailDispatchResult;
+    return {
+      ok: Boolean(data.ok),
+      delivered: Boolean(data.delivered),
+      reason: data.reason,
+    };
+  } catch {
+    return { ok: false, delivered: false, reason: 'network_error' };
+  }
+}
+

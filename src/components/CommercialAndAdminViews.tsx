@@ -5,6 +5,7 @@ import { useTenant } from '../context/TenantContext';
 import { DatabaseBridgeSettings } from './DatabaseBridgeSettings';
 import { PortfolioPdfBrief } from './PortfolioPdfBrief';
 import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
+import { subscribePendingDemoRequestCount } from '../services/demoAccessService';
 import { getCustomPmtilesUrl, setCustomPmtilesUrl } from '../config/mapConfig';
 import {
   ALL_ROLES,
@@ -616,10 +617,19 @@ export function ReportsView() {
 }
 
 export function UsersAdminView() {
-  const { usersAdminList, teamDirectory, projects, canAdmin, updateUserAdmin, profile } = useApp();
+  const { usersAdminList, teamDirectory, projects, canAdmin, authProvider, updateUserAdmin, profile } = useApp();
   const [adminTab, setAdminTab] = useState<'users' | 'demo-access'>('users');
+  const [pendingDemoRequests, setPendingDemoRequests] = useState(0);
   const [assigningUid, setAssigningUid] = useState<string | null>(null);
   const [selectedProjIds, setSelectedProjIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!canAdmin || authProvider !== 'firebase') {
+      setPendingDemoRequests(0);
+      return;
+    }
+    return subscribePendingDemoRequestCount(setPendingDemoRequests);
+  }, [canAdmin, authProvider]);
 
   const rows = canAdmin && usersAdminList.length > 0 ? usersAdminList : teamDirectory.map((t) => ({ ...t, email: 'Protected' }));
   const assigningUser = rows.find((u) => u.uid === assigningUid);
@@ -662,6 +672,11 @@ export function UsersAdminView() {
           >
             <Timer className="w-3.5 h-3.5" />
             Demo Access Management
+            {pendingDemoRequests > 0 && (
+              <span className="font-mono text-[10px] font-bold bg-amber-600 text-white px-1.5 py-0.5 rounded">
+                {pendingDemoRequests}
+              </span>
+            )}
           </button>
         </div>
       )}

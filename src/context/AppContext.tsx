@@ -57,6 +57,7 @@ import {
   getDemoSessionIfExists,
   listMyDemoAccessRequests,
   markDemoSessionExpired,
+  sendDemoEmailNotification,
   submitDemoAccessRequest,
   updateDemoSessionRole,
 } from '../services/demoAccessService';
@@ -782,6 +783,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                       tenantId: finalSess.tenantId,
                     });
                     setDemoRequestsForVisitor((prev) => [created, ...prev]);
+                    void sendDemoEmailNotification(
+                      {
+                        event: 'request_submitted',
+                        sessionId: finalSess.sessionId,
+                        visitorName: finalSess.name,
+                        previousRole: finalSess.role,
+                        requestedDurationMinutes: queuedReq.requestedDurationMinutes,
+                        reason: queuedReq.reason,
+                      },
+                      user
+                    );
                     setSessionNotice('Your request for additional demo access has been submitted for administrator review.');
                   } catch (reqErr) {
                     console.warn('Could not submit queued demo access request:', reqErr);
@@ -1775,6 +1787,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           tenantId: sess.tenantId,
         });
         setDemoRequestsForVisitor((prev) => [created, ...prev]);
+        // Dispatch admin email alert before signing the visitor out so their verified ID token is present
+        await sendDemoEmailNotification(
+          {
+            event: 'request_submitted',
+            sessionId: sess.sessionId,
+            visitorName: sess.name,
+            previousRole: sess.role,
+            requestedDurationMinutes: payload.requestedDurationMinutes,
+            reason: cleanReason,
+          },
+          currentFbUser
+        );
         notify('success', 'Additional access request submitted. An administrator will review it shortly.');
         setSessionNotice('Your request for additional demo access has been submitted for administrator review.');
         // Ensure visitor remains signed out after filing the request

@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
   Check,
   Clock,
   History,
+  Mail,
   MailPlus,
   Plus,
   RefreshCw,
@@ -17,15 +18,23 @@ import {
   adminExtendDemoSession,
   adminRejectDemoRequest,
   adminRevokeDemoSession,
+  getEmailNotificationStatus,
   listAllDemoAccessRequests,
   listAllDemoSessions,
   listDemoAuditLogs,
+  sendDemoEmailNotification,
+  subscribeAllDemoAccessRequests,
+  subscribeAllDemoSessions,
+  subscribeDemoAuditLogs,
+  sweepExpiredDemoSessions,
+  type EmailNotificationStatus,
 } from '../services/demoAccessService';
 import type { DemoAccessRequest, DemoAuditLog, DemoSession } from '../types';
 import { formatDemoClock } from './DemoSessionUI';
 import { KpiCard, Modal, StatusTag } from './ui/Primitives';
 
 const PRESET_EXTENSION_MINUTES = [30, 60, 120, 240] as const;
+const SWEEP_INTERVAL_MS = 60 * 1000;
 
 export function DemoAccessManagementPanel() {
   const { profile, authProvider, notify, isMasterAdmin, activePlatformRole } = useApp();
@@ -35,7 +44,14 @@ export function DemoAccessManagementPanel() {
   const [auditLogs, setAuditLogs] = useState<DemoAuditLog[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [liveConnected, setLiveConnected] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [emailStatus, setEmailStatus] = useState<EmailNotificationStatus | null>(null);
+  const [sweeping, setSweeping] = useState(false);
+  const [lastSweepInfo, setLastSweepInfo] = useState<{ ranAtMs: number; expiredCount: number } | null>(null);
+
+  const sessionsRef = useRef<DemoSession[]>([]);
+  const sweepRunningRef = useRef(false);
 
   const [search, setSearch] = useState('');
   const [sessionFilter, setSessionFilter] = useState<'all' | 'active' | 'expired' | 'revoked'>('all');
@@ -56,6 +72,55 @@ export function DemoAccessManagementPanel() {
   const actorUid = profile?.uid || '';
   const actorRole = isMasterAdmin ? 'Master Admin' : activePlatformRole !== 'None' ? activePlatformRole : profile?.role || 'Administrator';
 
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
+
+  const runExpirySweep = useCallback(
+    async (source: 'scheduled' | 'manual', targetSessions?: DemoSession[]) => {
+      if (authProvider !== 'firebase' || !actorUid || sweepRunningRef.current) return;
+      const list = targetSessions ?? sessionsRef.current;
+      const overdueCount = list.filter(
+        (s) => s.status === 'active' && s.expiresAtMs <= Date.now()
+      ).length;
+      if (source === 'scheduled' && overdueCount === 0) return;
+      sweepRunningRef.current = true;
+      setSweeping(true);
+      try {
+        const res = await sweepExpiredDemoSessions({
+          sessions: list,
+          adminUid: actorUid,
+          adminName: actorName,
+          adminRole: actorRole,
+          source,
+        });
+        setLastSweepInfo({ ranAtMs: res.ranAtMs, expiredCount: res.expiredCount });
+        if (source === 'manual') {
+          notify(
+            res.expiredCount > 0 ? 'success' : 'info',
+            res.expiredCount > 0
+              ? `Expiry sweep finalized ${res.expiredCount} overdue demo session${res.expiredCount === 1 ? '' : 's'}.`
+              : `All active demo sessions checked (${res.checkedCount}). None are overdue.`
+          );
+        } else if (res.expiredCount > 0) {
+          notify(
+            'info',
+            `Scheduled sweep marked ${res.expiredCount} overdue demo session${res.expiredCount === 1 ? '' : 's'} as expired.`
+          );
+        }
+      } catch (err) {
+        if (source === 'manual') {
+          notify('error', err instanceof Error ? err.message : 'Expiry sweep failed.');
+        }
+      } finally {
+        sweepRunningRef.current = false;
+        setSweeping(false);
+      }
+    },
+    [authProvider, actorUid, actorName, actorRole, notify]
+  );
+
+  // Manual refresh fallback (live listeners already keep data synchronized)
   const loadData = useCallback(async () => {
     if (authProvider !== 'firebase') {
       setLoadError('Live demo session management requires signing in to the main Firebase workspace as an Administrator.');
@@ -80,9 +145,93 @@ export function DemoAccessManagementPanel() {
     }
   }, [authProvider]);
 
+  // Subscribe to real-time Firestore queues while admin panel is open
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (authProvider !== 'firebase') {
+      setLiveConnected(false);
+      setLoadError('Live demo session management requires signing in to the main Firebase workspace as an Administrator.');
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+
+    let gotSessions = false;
+    let gotRequests = false;
+    let initialSweepDone = false;
+
+    const markReady = () => {
+      if (gotSessions && gotRequests) {
+        setLoading(false);
+        setLiveConnected(true);
+      }
+    };
+
+    const unsubSessions = subscribeAllDemoSessions(
+      (list) => {
+        setSessions(list);
+        gotSessions = true;
+        markReady();
+        if (!initialSweepDone && actorUid) {
+          initialSweepDone = true;
+          void runExpirySweep('scheduled', list);
+        }
+      },
+      (err) => {
+        setLoadError(`Live sessions sync unavailable: ${err.message}`);
+        setLiveConnected(false);
+        setLoading(false);
+      }
+    );
+
+    const unsubRequests = subscribeAllDemoAccessRequests(
+      (list, meta) => {
+        setRequests(list);
+        gotRequests = true;
+        markReady();
+        if (!meta.fromInitial && meta.newlyAddedPending.length > 0) {
+          const latest = meta.newlyAddedPending[0];
+          notify(
+            'info',
+            `New demo access request from ${latest.name} (${latest.sessionId}) awaiting review.`
+          );
+        }
+      },
+      (err) => {
+        setLoadError(`Live request queue unavailable: ${err.message}`);
+        setLiveConnected(false);
+        setLoading(false);
+      }
+    );
+
+    const unsubLogs = subscribeDemoAuditLogs(
+      (list) => {
+        setAuditLogs(list);
+      },
+      (err) => {
+        console.warn('Audit log live listener warning:', err.message);
+      }
+    );
+
+    void getEmailNotificationStatus().then((st) => {
+      if (st) setEmailStatus(st);
+    });
+
+    return () => {
+      unsubSessions();
+      unsubRequests();
+      unsubLogs();
+      setLiveConnected(false);
+    };
+  }, [authProvider, actorUid, notify, runExpirySweep]);
+
+  // Scheduled automated expiry sweep every 60 seconds while admin panel is open
+  useEffect(() => {
+    if (authProvider !== 'firebase' || !actorUid) return;
+    const id = window.setInterval(() => {
+      void runExpirySweep('scheduled');
+    }, SWEEP_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [authProvider, actorUid, runExpirySweep]);
 
   // Local display tick every second (zero Firestore calls)
   useEffect(() => {
@@ -97,6 +246,11 @@ export function DemoAccessManagementPanel() {
       return 'active';
     },
     [nowTick]
+  );
+
+  const overdueActiveCount = useMemo(
+    () => sessions.filter((s) => s.status === 'active' && nowTick >= s.expiresAtMs).length,
+    [sessions, nowTick]
   );
 
   const stats = useMemo(() => {
@@ -154,35 +308,31 @@ export function DemoAccessManagementPanel() {
         note: actionNote,
         request: extendTarget.request,
       });
-      setSessions((prev) => prev.map((s) => (s.uid === updated.uid ? updated : s)));
+
+      let emailSummary = '';
       if (extendTarget.request) {
-        const reqId = extendTarget.request.id;
-        setRequests((prev) =>
-          prev.map((r) =>
-            r.id === reqId
-              ? {
-                  ...r,
-                  status: 'Approved',
-                  grantedDurationMinutes: extendMinutes,
-                  adminNote: actionNote.trim(),
-                  reviewedByUid: actorUid,
-                  reviewedByName: actorName,
-                  reviewedAtMs: Date.now(),
-                  visitorNotified: true,
-                }
-              : r
-          )
-        );
+        const emailRes = await sendDemoEmailNotification({
+          event: 'request_approved',
+          sessionId: updated.sessionId,
+          recipientEmail: updated.email,
+          recipientName: updated.name,
+          grantedMinutes: extendMinutes,
+          adminName: actorName,
+          note: actionNote.trim() || undefined,
+        });
+        emailSummary = emailRes.delivered
+          ? ` Confirmation email sent to ${updated.email}.`
+          : ' Visitor will also see the approval notice on sign-in.';
       }
+
       notify(
         'success',
         extendTarget.request
-          ? `Approved request and granted +${extendMinutes}m to ${updated.email}.`
+          ? `Approved request and granted +${extendMinutes}m to ${updated.email}.${emailSummary}`
           : `Extended ${updated.sessionId} by +${extendMinutes} minutes.`
       );
       setExtendTarget(null);
       setActionNote('');
-      void loadData();
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to extend demo session.');
     } finally {
@@ -202,11 +352,20 @@ export function DemoAccessManagementPanel() {
         adminRole: actorRole,
         note: actionNote,
       });
-      setSessions((prev) => prev.map((s) => (s.uid === updated.uid ? updated : s)));
-      notify('success', `Revoked demo session ${updated.sessionId}.`);
+      const emailRes = await sendDemoEmailNotification({
+        event: 'session_revoked',
+        sessionId: updated.sessionId,
+        recipientEmail: updated.email,
+        recipientName: updated.name,
+        adminName: actorName,
+        note: actionNote.trim() || undefined,
+      });
+      notify(
+        'success',
+        `Revoked demo session ${updated.sessionId}.${emailRes.delivered ? ` Notice emailed to ${updated.email}.` : ''}`
+      );
       setRevokeTarget(null);
       setActionNote('');
-      void loadData();
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to revoke session.');
     } finally {
@@ -226,11 +385,20 @@ export function DemoAccessManagementPanel() {
         adminRole: actorRole,
         note: actionNote,
       });
-      setRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      notify('info', `Rejected extension request from ${updated.email}.`);
+      const emailRes = await sendDemoEmailNotification({
+        event: 'request_rejected',
+        sessionId: updated.sessionId,
+        recipientEmail: updated.email,
+        recipientName: updated.name,
+        adminName: actorName,
+        note: actionNote.trim() || undefined,
+      });
+      notify(
+        'info',
+        `Rejected extension request from ${updated.email}.${emailRes.delivered ? ' Decision emailed to visitor.' : ' Visitor will see the update on next sign-in.'}`
+      );
       setRejectTarget(null);
       setActionNote('');
-      void loadData();
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to reject request.');
     } finally {
@@ -269,9 +437,48 @@ export function DemoAccessManagementPanel() {
           label="Pending Requests"
           value={stats.pendingReqs}
           tone={stats.pendingReqs > 0 ? 'amber' : undefined}
-          subtext="Awaiting admin decision"
+          subtext={liveConnected ? 'Live queue syncing automatically' : 'Awaiting admin decision'}
         />
       </div>
+
+      {/* Live Queue, Sweep Schedule & Email Delivery Bar */}
+      {authProvider === 'firebase' && (
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
+              <span
+                className={`w-2 h-2 rounded-full ${liveConnected ? 'bg-emerald-600' : 'bg-slate-400'}`}
+                aria-hidden="true"
+              />
+              {liveConnected ? 'Live queue active' : 'Connecting queue…'}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-slate-600">
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+              {emailStatus?.configured
+                ? `Email alerts enabled (Resend · ${emailStatus.adminRecipientsCount} admin recipient${emailStatus.adminRecipientsCount === 1 ? '' : 's'})`
+                : 'Email alerts standby — add RESEND_API_KEY in server secrets to send outbound emails'}
+            </span>
+            {lastSweepInfo && (
+              <span className="text-slate-500">
+                Last sweep: {new Date(lastSweepInfo.ranAtMs).toLocaleTimeString()} ({lastSweepInfo.expiredCount} expired)
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={sweeping}
+            onClick={() => void runExpirySweep('manual')}
+            className="h-7 w-fit inline-flex items-center gap-1.5 px-2.5 text-[11px] font-semibold text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            <Clock className={`w-3 h-3 ${sweeping ? 'animate-spin' : ''}`} />
+            {sweeping
+              ? 'Sweeping…'
+              : overdueActiveCount > 0
+              ? `Sweep ${overdueActiveCount} Overdue`
+              : 'Run Expiry Sweep'}
+          </button>
+        </div>
+      )}
 
       {loadError && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">

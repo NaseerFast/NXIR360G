@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart,
   Bar,
@@ -21,6 +21,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
+import { subscribePendingDemoRequestCount } from '../services/demoAccessService';
 import { useApp } from '../context/AppContext';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import {
@@ -103,12 +104,22 @@ export function MasterAdminView() {
     updateTenant,
     deleteTenant,
     updateUserPlatformRole,
+    authProvider,
     navigate,
     notify,
   } = useApp();
   const { tenants, activeTenantId, setActiveTenantId } = useTenant();
 
   const [tab, setTab] = useState<'orgs' | 'staff' | 'overview' | 'demo-access'>('orgs');
+  const [pendingDemoRequests, setPendingDemoRequests] = useState(0);
+
+  useEffect(() => {
+    if (authProvider !== 'firebase') {
+      setPendingDemoRequests(0);
+      return;
+    }
+    return subscribePendingDemoRequestCount(setPendingDemoRequests);
+  }, [authProvider]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
   const [form, setForm] = useState<OrgFormState>(EMPTY_FORM);
@@ -326,6 +337,11 @@ export function MasterAdminView() {
         >
           <Timer className="w-3.5 h-3.5" />
           Demo Access
+          {pendingDemoRequests > 0 && (
+            <span className="font-mono text-[10px] font-bold bg-amber-600 text-white px-1.5 py-0.5 rounded">
+              {pendingDemoRequests}
+            </span>
+          )}
         </button>
       </div>
 
