@@ -341,6 +341,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const authProviderRef = useRef<'firebase' | 'laragon' | 'demo' | null>(null);
   authProviderRef.current = authProvider;
+  const activeSessionInMemoryRef = useRef(false);
   const [demoExpiresAt, setDemoExpiresAt] = useState<number | null>(null);
   const [demoDurationMinutes, setDemoDurationMinutes] = useState<number>(30);
   const [demoRemainingSeconds, setDemoRemainingSeconds] = useState<number>(0);
@@ -547,20 +548,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         // Verify this browser tab actually has an active, non-expired session.
         // Any legacy persistent login from a previous visit/closed tab is signed out immediately.
-        let hasActiveTabSession = false;
+        let hasActiveTabSession = activeSessionInMemoryRef.current;
         let sessionTimedOut = false;
-        try {
-          const saved = Number(sessionStorage.getItem(SESSION_ACTIVITY_KEY) || 0);
-          if (saved > 0 && Number.isFinite(saved)) {
-            const timeoutMinutes = Math.max(5, Math.min(240, DEFAULT_SETTINGS.sessionTimeoutMinutes || 30));
-            if (Date.now() - saved >= timeoutMinutes * 60 * 1000) {
-              sessionTimedOut = true;
-            } else {
-              hasActiveTabSession = true;
+        if (!hasActiveTabSession) {
+          try {
+            const saved = Number(sessionStorage.getItem(SESSION_ACTIVITY_KEY) || 0);
+            if (saved > 0 && Number.isFinite(saved)) {
+              const timeoutMinutes = Math.max(5, Math.min(240, DEFAULT_SETTINGS.sessionTimeoutMinutes || 30));
+              if (Date.now() - saved >= timeoutMinutes * 60 * 1000) {
+                sessionTimedOut = true;
+              } else {
+                hasActiveTabSession = true;
+              }
             }
+          } catch {
+            hasActiveTabSession = false;
           }
-        } catch {
-          hasActiveTabSession = false;
         }
 
         if (!hasActiveTabSession) {
@@ -1069,11 +1072,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await laragonMysqlService.loginWithLaragon(creds);
         if (!res.ok || !res.user) {
-          setAuthError(res.error || 'Could not sign in with Laragon.');
+          setAuthError(res.error || 'Could not sign in with the SQL workspace API.');
           return false;
         }
         activateLaragonSession(res.user);
-        notify('success', `Signed in as ${res.user.name} (Laragon MySQL).`);
+        notify('success', `Signed in as ${res.user.name}.`);
         return true;
       } finally {
         setSigningIn(false);
@@ -1096,7 +1099,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await laragonMysqlService.registerWithLaragon(payload);
         if (!res.ok || !res.user) {
-          setAuthError(res.error || 'Could not create account in Laragon.');
+          setAuthError(res.error || 'Could not create account on the SQL workspace API.');
           return false;
         }
         activateLaragonSession(res.user);
@@ -1117,16 +1120,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       await authPersistenceReady;
       // Mark this tab's active session BEFORE signInWithPopup so onAuthStateChanged recognizes the fresh login.
+      activeSessionInMemoryRef.current = true;
       lastActiveRef.current = attemptStart;
       timeoutTriggeredRef.current = false;
       try {
         sessionStorage.setItem(SESSION_ACTIVITY_KEY, String(attemptStart));
       } catch {
-        // ignore storage restrictions
+        // ignore storage restrictions (in-memory ref keeps this login alive)
       }
       await signInWithPopup(auth, googleProvider);
       notify('success', 'Signed in to NG3GRIDX.');
     } catch (err: unknown) {
+      activeSessionInMemoryRef.current = false;
       try {
         sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
       } catch {
@@ -1387,6 +1392,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (reason) setSessionNotice(reason);
       return;
     }
+    activeSessionInMemoryRef.current = false;
     try {
       sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
     } catch {

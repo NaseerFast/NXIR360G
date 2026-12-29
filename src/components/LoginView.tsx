@@ -10,6 +10,8 @@ import {
   Eye,
   EyeOff,
   Database,
+  Settings2,
+  Check,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { laragonMysqlService } from '../services/laragonMysqlService';
@@ -43,9 +45,50 @@ export function LoginView() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [endpointUrl, setEndpointUrl] = useState<string>(() => laragonMysqlService.getEndpointUrl());
+  const [showEndpointConfig, setShowEndpointConfig] = useState(false);
+  const [draftEndpoint, setDraftEndpoint] = useState<string>(() => laragonMysqlService.getEndpointUrl());
+  const [endpointStatusMsg, setEndpointStatusMsg] = useState<string | null>(null);
+  const [testingEndpoint, setTestingEndpoint] = useState(false);
 
-  const endpointUrl = laragonMysqlService.getEndpointUrl();
   const displayError = localError || authError;
+
+  const handleSaveEndpoint = async () => {
+    setEndpointStatusMsg(null);
+    setLocalError(null);
+    const trimmed = draftEndpoint.trim();
+    if (!trimmed) {
+      laragonMysqlService.setRuntimeEndpointUrl('');
+      setEndpointUrl('');
+      setEndpointStatusMsg('Cleared external SQL API URL.');
+      return;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        setLocalError('API URL must start with https:// or http://');
+        return;
+      }
+    } catch {
+      setLocalError('Please enter a valid API URL (for example https://your-api.com/api).');
+      return;
+    }
+    laragonMysqlService.setRuntimeEndpointUrl(trimmed);
+    const normalized = laragonMysqlService.getEndpointUrl();
+    setEndpointUrl(normalized);
+    setDraftEndpoint(normalized);
+    setTestingEndpoint(true);
+    try {
+      const status = await laragonMysqlService.checkHealth();
+      setEndpointStatusMsg(
+        status.mode === 'CONNECTED_LIVE'
+          ? 'Connected to SQL API successfully. You can now sign in or create an account.'
+          : status.message
+      );
+    } finally {
+      setTestingEndpoint(false);
+    }
+  };
 
   const switchMode = (next: 'login' | 'signup') => {
     setMode(next);
@@ -164,9 +207,51 @@ export function LoginView() {
               {mode === 'login' ? 'Sign in to workspace' : 'Create your account'}
             </h2>
             <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Sign in with Google or your workspace account, or launch a timed client demo below.
+              Sign in or create your NG3GRIDX account instantly with Google, or launch a timed client demo.
             </p>
           </div>
+
+          {sessionNotice && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed flex items-start gap-2"
+            >
+              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+              <span className="flex-1">{sessionNotice}</span>
+              <button
+                type="button"
+                onClick={clearSessionNotice}
+                aria-label="Dismiss notice"
+                className="text-amber-700 hover:text-amber-950 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {displayError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 leading-relaxed"
+            >
+              {displayError}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={signingIn}
+            onClick={() => void signInWithGoogle()}
+            className="w-full h-11 flex items-center justify-center gap-2.5 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer shadow-xs"
+          >
+            <svg className="w-4 h-4 shrink-0 bg-white rounded-full p-0.5" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#EA4335"
+                d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
+              />
+            </svg>
+            <span>{signingIn ? 'Opening Google Sign-In...' : 'Continue with Google'}</span>
+          </button>
 
           <DemoLauncherCard onStartDemo={(mins, role) => startDemoSession(mins, role)} />
 
@@ -175,7 +260,9 @@ export function LoginView() {
               <div className="w-full border-t border-slate-200" />
             </div>
             <div className="relative flex justify-center">
-              <span className="bg-white px-2.5 text-[11px] text-slate-400">or sign in</span>
+              <span className="bg-white px-2.5 text-[11px] text-slate-400">
+                or workspace email &amp; password (SQL API)
+              </span>
             </div>
           </div>
 
@@ -205,30 +292,50 @@ export function LoginView() {
             </button>
           </div>
 
-          {sessionNotice && (
-            <div
-              role="status"
-              className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed flex items-start gap-2"
-            >
-              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-              <span className="flex-1">{sessionNotice}</span>
+          {!endpointUrl && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-900 leading-relaxed space-y-1.5">
+              <p>
+                <strong>SQL API URL needed for email/password login.</strong> Use{' '}
+                <strong>Continue with Google</strong> above for instant workspace access, or connect your Node.js / Laragon backend URL.
+              </p>
               <button
                 type="button"
-                onClick={clearSessionNotice}
-                aria-label="Dismiss notice"
-                className="text-amber-700 hover:text-amber-950 cursor-pointer"
+                onClick={() => setShowEndpointConfig((v) => !v)}
+                className="inline-flex items-center gap-1 font-semibold text-amber-950 underline hover:text-amber-800 cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <Settings2 className="w-3.5 h-3.5" />
+                {showEndpointConfig ? 'Hide API URL setup' : 'Set API URL now'}
               </button>
             </div>
           )}
 
-          {displayError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 leading-relaxed"
-            >
-              {displayError}
+          {showEndpointConfig && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <label htmlFor="login-api-url" className="block text-[11px] font-semibold text-slate-700">
+                Node.js / Laragon API Endpoint URL
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="login-api-url"
+                  type="url"
+                  value={draftEndpoint}
+                  onChange={(e) => setDraftEndpoint(e.target.value)}
+                  placeholder="https://your-api.example.com/api"
+                  className="flex-1 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600 font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={testingEndpoint}
+                  onClick={() => void handleSaveEndpoint()}
+                  className="h-9 inline-flex items-center gap-1 px-3 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-lg cursor-pointer shrink-0"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  {testingEndpoint ? 'Testing...' : 'Save'}
+                </button>
+              </div>
+              {endpointStatusMsg && (
+                <p className="text-[11px] text-slate-700 leading-snug">{endpointStatusMsg}</p>
+              )}
             </div>
           )}
 
@@ -348,8 +455,8 @@ export function LoginView() {
 
             <button
               type="submit"
-              disabled={signingIn}
-              className="w-full h-11 flex items-center justify-center gap-2 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+              disabled={signingIn || !endpointUrl}
+              className="w-full h-10 flex items-center justify-center gap-2 px-4 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-50 text-slate-900 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
             >
               <span>
                 {signingIn
@@ -357,45 +464,30 @@ export function LoginView() {
                     ? 'Signing in...'
                     : 'Creating account...'
                   : mode === 'login'
-                  ? 'Sign In'
-                  : 'Create Account'}
+                  ? 'Sign In with Email'
+                  : 'Create SQL Account'}
               </span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
 
           {endpointUrl && (
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-mono truncate">
-              <Database className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-              <span className="truncate" title={endpointUrl}>
-                {endpointUrl}
-              </span>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <div className="flex items-center gap-1.5 font-mono min-w-0">
+                <Database className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                <span className="truncate" title={endpointUrl}>
+                  {endpointUrl}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEndpointConfig((v) => !v)}
+                className="text-slate-600 hover:text-slate-900 underline shrink-0 cursor-pointer"
+              >
+                {showEndpointConfig ? 'Hide' : 'Change'}
+              </button>
             </div>
           )}
-
-          <div className="relative py-1">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-slate-200" />
-            </div>
-            <div className="relative flex justify-center">
-              <span className="bg-white px-2.5 text-[11px] text-slate-400">or</span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={signingIn}
-            onClick={() => void signInWithGoogle()}
-            className="w-full h-10 flex items-center justify-center gap-2.5 px-4 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-          >
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="#EA4335"
-                d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
-              />
-            </svg>
-            <span>Continue with Google (Firebase)</span>
-          </button>
 
           <div className="border-t border-slate-200 pt-4 space-y-2.5">
             <div className="flex items-start gap-2 text-[11px] text-slate-600">

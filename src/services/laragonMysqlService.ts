@@ -116,7 +116,7 @@ const DEFAULT_API_URL = import.meta.env.VITE_LARAGON_API_URL || '';
 function normalizeEndpointUrl(raw: string): string {
   const withoutQuery = raw.trim().split('?')[0].replace(/\/+$/, '');
   if (!withoutQuery) return '';
-  if (/\.php$/i.test(withoutQuery)) {
+  if (/\.php$/i.test(withoutQuery) || /\/api$/i.test(withoutQuery)) {
     return withoutQuery;
   }
   return `${withoutQuery}/nxir360-api/api.php`;
@@ -311,7 +311,7 @@ class LaragonMysqlService {
       return {
         ok: false,
         error:
-          'No external SQL bridge URL is configured. Set VITE_LARAGON_API_URL or configure an endpoint in Admin & System Settings.',
+          'No external SQL API URL is configured yet. Use "Continue with Google" for instant login/account creation, or click "Set API URL" below to connect your Node.js / Laragon backend.',
       };
     }
 
