@@ -109,9 +109,9 @@ const STORAGE_KEYS = {
   FALLBACK_STORE: 'nxir360_mysql_fallback_ledger',
 };
 
-const DEFAULT_API_URL =
-  import.meta.env.VITE_LARAGON_API_URL ||
-  'https://806c-105-117-23-125.ngrok-free.app/nxir360-api/api.php';
+// Uncomment the ngrok URL below only when developing/testing against a local Laragon tunnel:
+// const LOCAL_DEV_NGROK_URL = 'https://806c-105-117-23-125.ngrok-free.app/nxir360-api/api.php';
+const DEFAULT_API_URL = import.meta.env.VITE_LARAGON_API_URL || '';
 
 function normalizeEndpointUrl(raw: string): string {
   const withoutQuery = raw.trim().split('?')[0].replace(/\/+$/, '');
@@ -232,7 +232,7 @@ class LaragonMysqlService {
   }
 
   /**
-   * Resolves the active API URL (checks runtime tunnel override first, then .env, then default ngrok URL)
+   * Resolves the active API URL (checks runtime tunnel override first, then VITE_LARAGON_API_URL)
    */
   public getEndpointUrl(): string {
     if (typeof window !== 'undefined') {
@@ -306,6 +306,14 @@ class LaragonMysqlService {
     options: { method: 'GET' | 'POST'; tenantId?: string; body?: unknown }
   ): Promise<LaragonAuthResult> {
     const endpointUrl = this.getEndpointUrl();
+
+    if (!endpointUrl) {
+      return {
+        ok: false,
+        error:
+          'No external SQL bridge URL is configured. Set VITE_LARAGON_API_URL or configure an endpoint in Admin & System Settings.',
+      };
+    }
 
     if (this.isBlockedMixedContent(endpointUrl)) {
       return {
@@ -472,6 +480,18 @@ class LaragonMysqlService {
     const endpointUrl = this.getEndpointUrl();
     const now = new Date().toISOString();
 
+    if (!endpointUrl) {
+      this.currentStatus = {
+        ...this.currentStatus,
+        mode: 'PREVIEW_FALLBACK',
+        endpointUrl: '',
+        lastCheckedAt: now,
+        message: 'Preview / Offline Fallback (no external SQL bridge configured — running on Cloud Firestore)',
+      };
+      this.emitStatus();
+      return this.getStatus();
+    }
+
     if (this.isBlockedMixedContent(endpointUrl)) {
       this.currentStatus = {
         ...this.currentStatus,
@@ -555,7 +575,7 @@ class LaragonMysqlService {
     const { method = 'GET', tenantId, body } = options;
     const endpointUrl = this.getEndpointUrl();
 
-    if (this.currentStatus.mode === 'CONNECTED_LIVE' && !this.isBlockedMixedContent(endpointUrl)) {
+    if (endpointUrl && this.currentStatus.mode === 'CONNECTED_LIVE' && !this.isBlockedMixedContent(endpointUrl)) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 6000);
       try {

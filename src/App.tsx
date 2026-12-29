@@ -29,6 +29,8 @@ import {
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AppProvider, useApp } from './context/AppContext';
 import { DatabaseBridgeBadge } from './components/DatabaseBridgeBadge';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   AccessRestrictedView,
   AccountStatusGate,
@@ -503,6 +505,7 @@ function WorkspaceShell() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             <DatabaseBridgeBadge onClick={() => navigate('settings')} />
             {canAccess('pending-sync') && (
               <button
@@ -607,6 +610,7 @@ function WorkspaceShell() {
         </nav>
       </div>
 
+      <OfflineIndicator />
       <SessionWarningModal
         open={sessionWarningOpen}
         remainingSeconds={sessionRemainingSeconds}

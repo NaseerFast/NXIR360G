@@ -1,0 +1,21 @@
+{
+  "name": "ng3gridx-node-api",
+  "version": "1.0.0",
+  "description": "Standalone Node.js (Express) + PostgreSQL/MySQL mirror & RBAC API replacing Laragon api.php for NG3GRIDX alongside Firebase.",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "mysql2": "^3.12.0",
+    "pg": "^8.13.3"
+  }
+}
