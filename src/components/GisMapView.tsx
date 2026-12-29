@@ -121,6 +121,209 @@ function statusPinColor(status: string, category: PinCategory): string {
   return '#dc2626';
 }
 
+function detectWebGL2Support(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return true;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: false });
+    if (!gl) return false;
+    const ext = gl.getExtension('WEBGL_lose_context');
+    if (ext) ext.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function FallbackSvgGisMap({
+  items,
+  selectedId,
+  onSelect,
+  onOpenWorkspace,
+  activeItem,
+  activeMetrics,
+  reason,
+}: {
+  items: GisPointItem[];
+  selectedId: string | null;
+  onSelect: (item: GisPointItem) => void;
+  onOpenWorkspace: (item: GisPointItem) => void;
+  activeItem?: GisPointItem;
+  activeMetrics?: { physicalProgress: number; plannedProgress: number; healthScore: number };
+  reason: string;
+}) {
+  // Default bounding box covering Nigeria (2.6°E–14.8°E, 4.1°N–13.9°N), expanding if pins sit outside
+  const bounds = useMemo(() => {
+    let minLng = 2.6;
+    let maxLng = 14.8;
+    let minLat = 4.1;
+    let maxLat = 13.9;
+    items.forEach((pt) => {
+      if (pt.lng < minLng) minLng = pt.lng - 0.5;
+      if (pt.lng > maxLng) maxLng = pt.lng + 0.5;
+      if (pt.lat < minLat) minLat = pt.lat - 0.5;
+      if (pt.lat > maxLat) maxLat = pt.lat + 0.5;
+    });
+    return { minLng, maxLng, minLat, maxLat };
+  }, [items]);
+
+  const width = 800;
+  const height = 520;
+  const pad = 42;
+  const project = (lng: number, lat: number) => {
+    const x = pad + ((lng - bounds.minLng) / Math.max(0.01, bounds.maxLng - bounds.minLng)) * (width - pad * 2);
+    const y = height - pad - ((lat - bounds.minLat) / Math.max(0.01, bounds.maxLat - bounds.minLat)) * (height - pad * 2);
+    return { x, y };
+  };
+
+  // Approximate reference grid lines (every 2°)
+  const lngLines = [];
+  for (let g = Math.ceil(bounds.minLng / 2) * 2; g <= bounds.maxLng; g += 2) lngLines.push(g);
+  const latLines = [];
+  for (let g = Math.ceil(bounds.minLat / 2) * 2; g <= bounds.maxLat; g += 2) latLines.push(g);
+
+  return (
+    <div className="w-full h-full bg-slate-900 text-slate-100 relative flex flex-col">
+      <div className="px-4 py-2.5 bg-slate-800/95 border-b border-slate-700 flex items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span className="truncate text-slate-200">{reason}</span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-400 shrink-0">
+          {items.length} pin{items.length === 1 ? '' : 's'} plotted
+        </span>
+      </div>
+
+      <div className="flex-1 relative overflow-hidden">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="w-full h-full block"
+          role="img"
+          aria-label="Fallback coordinate plot of active projects and sites"
+        >
+          <rect width={width} height={height} fill="#0f172a" />
+          {/* Lat/Lng graticule */}
+          {lngLines.map((lng) => {
+            const p1 = project(lng, bounds.minLat);
+            const p2 = project(lng, bounds.maxLat);
+            return (
+              <g key={`lng-${lng}`}>
+                <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke="#1e293b" strokeWidth="1" />
+                <text x={p1.x} y={height - 14} fill="#64748b" fontSize="10" textAnchor="middle" fontFamily="monospace">
+                  {lng}°E
+                </text>
+              </g>
+            );
+          })}
+          {latLines.map((lat) => {
+            const p1 = project(bounds.minLng, lat);
+            const p2 = project(bounds.maxLng, lat);
+            return (
+              <g key={`lat-${lat}`}>
+                <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke="#1e293b" strokeWidth="1" />
+                <text x={10} y={p1.y + 3} fill="#64748b" fontSize="10" fontFamily="monospace">
+                  {lat}°N
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Reference city labels for orientation */}
+          {[
+            { name: 'Abuja', lng: 7.4951, lat: 9.0579 },
+            { name: 'Lagos', lng: 3.3792, lat: 6.5244 },
+            { name: 'Kano', lng: 8.5167, lat: 12.0022 },
+            { name: 'Port Harcourt', lng: 7.0134, lat: 4.8156 },
+            { name: 'Enugu', lng: 7.5105, lat: 6.4584 },
+          ].map((city) => {
+            const pt = project(city.lng, city.lat);
+            return (
+              <g key={city.name} opacity="0.55">
+                <circle cx={pt.x} cy={pt.y} r="2.2" fill="#94a3b8" />
+                <text x={pt.x + 6} y={pt.y + 3} fill="#94a3b8" fontSize="10" fontFamily="sans-serif">
+                  {city.name}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Plotted project/site/report/issue/photo pins */}
+          {items.map((item) => {
+            const pt = project(item.lng, item.lat);
+            const isSelected = item.id === selectedId;
+            return (
+              <g
+                key={`${item.category}-${item.id}`}
+                onClick={() => onSelect(item)}
+                style={{ cursor: 'pointer' }}
+              >
+                {isSelected && (
+                  <circle cx={pt.x} cy={pt.y} r="15" fill={item.color} opacity="0.28" />
+                )}
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={isSelected ? 9 : 6.5}
+                  fill={item.color}
+                  stroke="#ffffff"
+                  strokeWidth={isSelected ? 2.5 : 1.6}
+                />
+                {item.category === 'projects' && (
+                  <text
+                    x={pt.x}
+                    y={pt.y - 11}
+                    fill="#f8fafc"
+                    fontSize="10"
+                    fontWeight="600"
+                    textAnchor="middle"
+                    fontFamily="monospace"
+                  >
+                    {item.subtitle.split(' · ')[0]}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+
+        {activeItem && (
+          <div className="absolute top-3 right-3 w-[240px] sm:w-[270px] bg-white text-slate-900 rounded-xl shadow-xl border border-slate-200 p-3.5 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  {PIN_CATEGORY_META[activeItem.category].label} · {activeItem.status}
+                </div>
+                <h4 className="text-xs font-bold text-slate-900 leading-snug mt-0.5 line-clamp-2">
+                  {activeItem.title}
+                </h4>
+              </div>
+            </div>
+            <div className="text-[11px] text-slate-600">{activeItem.subtitle}</div>
+            <div className="text-[10px] font-mono tabular-nums bg-slate-50 border border-slate-200 rounded px-2 py-1 text-slate-700">
+              {formatCoord6(activeItem.lat)}, {formatCoord6(activeItem.lng)}
+            </div>
+            {activeMetrics && (
+              <ProgressBar
+                actual={activeMetrics.physicalProgress}
+                planned={activeMetrics.plannedProgress}
+                showLabels
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenWorkspace(activeItem)}
+              className="w-full inline-flex items-center justify-center gap-1.5 h-8 px-3 text-[11px] font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+            >
+              Open Project Workspace
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function GisMapView() {
   const {
     projects,
@@ -180,6 +383,10 @@ export function GisMapView() {
   // Interactive spatial measurement tool state
   const [measureMode, setMeasureMode] = useState<MeasureMode>('none');
   const [measurePoints, setMeasurePoints] = useState<LngLatTuple[]>([]);
+
+  // Graceful fallback when browser/device does not expose WebGL2
+  const [webgl2Available] = useState<boolean>(() => detectWebGL2Support());
+  const [mapRuntimeError, setMapRuntimeError] = useState<string | null>(null);
 
   const mapStyle = useMemo(() => resolveMapStyle(basemap, pmtilesUrl), [basemap, pmtilesUrl]);
   const isLightMap = basemap === 'vector' || (basemap === 'pmtiles' && Boolean(pmtilesUrl));
@@ -421,6 +628,15 @@ export function GisMapView() {
     });
     return { type: 'FeatureCollection', features };
   }, [allPointsByCategory, visibleLayers, selectedId]);
+
+  const visibleFallbackItems = useMemo(() => {
+    const out: GisPointItem[] = [];
+    (Object.keys(visibleLayers) as PinCategory[]).forEach((cat) => {
+      if (!visibleLayers[cat]) return;
+      allPointsByCategory[cat].forEach((item) => out.push(item));
+    });
+    return out;
+  }, [allPointsByCategory, visibleLayers]);
 
   // Synchronized left list panel items
   const listItems = useMemo(() => {
@@ -870,10 +1086,35 @@ export function GisMapView() {
           </div>
         </aside>
 
-        {/* Expansive MapLibre GL GIS Canvas */}
+        {/* Expansive MapLibre GL GIS Canvas (with interactive SVG fallback when WebGL2 is unavailable) */}
         <section aria-label="Interactive GIS map; use the adjacent list for a keyboard-readable alternative" className="lg:col-span-8 order-1 lg:order-2 bg-slate-900 border border-slate-200 rounded-xl overflow-hidden relative h-[460px] sm:h-[580px] lg:h-[680px]">
+          {!webgl2Available || mapRuntimeError ? (
+            <FallbackSvgGisMap
+              items={visibleFallbackItems}
+              selectedId={selectedId}
+              onSelect={handleSelectItem}
+              onOpenWorkspace={(item) =>
+                item.siteId && item.category === 'sites'
+                  ? navigate('site-details', { projectId: item.projectId, siteId: item.siteId })
+                  : navigate('project-details', { projectId: item.projectId })
+              }
+              activeItem={activeItem}
+              activeMetrics={activeMetrics}
+              reason={
+                mapRuntimeError
+                  ? `Interactive 3D map paused (${mapRuntimeError}). Showing 2D coordinate view.`
+                  : 'WebGL2 is unavailable in this browser. Showing 2D interactive coordinate map.'
+              }
+            />
+          ) : (
           <MapLibreMap
             ref={mapRef}
+            onError={(evt) => {
+              const errMsg = evt?.error?.message || '';
+              if (/webgl|gpu|context/i.test(errMsg)) {
+                setMapRuntimeError('WebGL2 unavailable');
+              }
+            }}
             initialViewState={{
               longitude: initialView.longitude,
               latitude: initialView.latitude,
@@ -1269,7 +1510,10 @@ export function GisMapView() {
               </Popup>
             )}
           </MapLibreMap>
+          )}
 
+          {webgl2Available && !mapRuntimeError && (
+            <>
           {/* Floating 3D Pitch / Tilt Quick Toggle (Right rail below native controls) */}
           <div className="absolute right-2.5 top-[156px] z-10 flex flex-col gap-1.5">
             <button
@@ -1616,6 +1860,8 @@ export function GisMapView() {
             </span>
             <span className="hidden md:inline font-sans text-slate-300">{activeBasemapLabel}</span>
           </div>
+            </>
+          )}
         </section>
       </div>
     </div>

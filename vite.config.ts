@@ -94,6 +94,12 @@ export default defineConfig(() => {
                 cacheableResponse: {
                   statuses: [0, 200],
                 },
+                plugins: [
+                  {
+                    handlerDidError: async () =>
+                      new Response(null, { status: 204, statusText: 'Tile Unavailable' }),
+                  },
+                ],
               },
             },
           ],
