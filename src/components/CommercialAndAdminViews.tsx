@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Download, Printer, Save, Search, MapPin, ShieldCheck, Check, Minus } from 'lucide-react';
+import { Plus, Download, Printer, Save, Search, MapPin, ShieldCheck, Check, Minus, FileText } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import { DatabaseBridgeSettings } from './DatabaseBridgeSettings';
+import { PortfolioPdfBrief } from './PortfolioPdfBrief';
 import { getCustomPmtilesUrl, setCustomPmtilesUrl } from '../config/mapConfig';
 import {
   ALL_ROLES,
@@ -439,6 +440,7 @@ export function VariationsView() {
 export function ReportsView() {
   const { projects, fieldReports, issues, risks, projectMetricsMap } = useApp();
   const { activeTenant, terms } = useTenant();
+  const [briefOpen, setBriefOpen] = useState(false);
 
   const exportPortfolio = () => {
     exportToCsv(
@@ -517,13 +519,22 @@ export function ReportsView() {
         title="Reports & Exports"
         subtitle="Generate printable executive briefings and downloadable CSV registers directly from live workspace records."
         actions={
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="no-print inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-          >
-            <Printer className="w-4 h-4" /> Print Summary
-          </button>
+          <div className="no-print flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setBriefOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-amber-700 rounded-lg hover:bg-amber-800 cursor-pointer"
+            >
+              <FileText className="w-4 h-4" /> Export PDF Brief
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <Printer className="w-4 h-4" /> Print Summary
+            </button>
+          </div>
         }
       />
 
@@ -598,6 +609,7 @@ export function ReportsView() {
           </tbody>
         </table>
       </div>
+      <PortfolioPdfBrief open={briefOpen} onClose={() => setBriefOpen(false)} />
     </div>
   );
 }

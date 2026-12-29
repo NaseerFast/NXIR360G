@@ -31,6 +31,10 @@ const DEFAULT_ORG_NAME = 'NG3GRIDX Infrastructure Ltd';
 const SESSION_TTL_HOURS = Math.max(1, Number.parseInt(process.env.SESSION_TTL_HOURS || '12', 10) || 12);
 const BOOTSTRAP_MASTER_EMAIL = (process.env.BOOTSTRAP_MASTER_EMAIL || '').trim().toLowerCase();
 const REQUIRE_AUTH_ON_DATA_ROUTES = (process.env.REQUIRE_AUTH_ON_DATA_ROUTES || 'true').trim().toLowerCase() !== 'false';
+const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || '').trim();
+const FIREBASE_REQUIRE_EMAIL_VERIFIED = (process.env.FIREBASE_REQUIRE_EMAIL_VERIFIED || 'true').trim().toLowerCase() !== 'false';
+const GOOGLE_SECURETOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
 if (DB_CLIENT !== 'postgres' && DB_CLIENT !== 'mysql') {
   console.error(`Invalid DB_CLIENT "${DB_CLIENT}". Expected "postgres" or "mysql".`);
@@ -278,6 +282,181 @@ function extractBearerToken(req) {
   return match ? match[1] : null;
 }
 
+function extractRawBearer(req) {
+  const header = String(req.headers.authorization || '').trim();
+  const match = header.match(/^Bearer\s+(\S+)$/i);
+  return match ? match[1] : null;
+}
+
+// ---------------------------------------------------------------------------
+// Firebase ID Token Verification (pure Node.js crypto + Google x509 certs)
+// ---------------------------------------------------------------------------
+let cachedGoogleCerts = { certs: null, expiresAt: 0, lastAttemptAt: 0 };
+
+function parseMaxAgeSeconds(cacheControlHeader) {
+  const match = String(cacheControlHeader || '').match(/max-age=(\d+)/i);
+  const parsed = match ? Number.parseInt(match[1], 10) : 3600;
+  if (!Number.isFinite(parsed) || parsed < 60) return 3600;
+  return Math.min(parsed, 86400);
+}
+
+async function fetchGoogleSecureTokenCerts(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedGoogleCerts.certs && now < cachedGoogleCerts.expiresAt) {
+    return cachedGoogleCerts.certs;
+  }
+  // Rate-limit forced refreshes during key rotation to prevent upstream storms
+  if (forceRefresh && now - cachedGoogleCerts.lastAttemptAt < 10_000 && cachedGoogleCerts.certs) {
+    return cachedGoogleCerts.certs;
+  }
+  cachedGoogleCerts.lastAttemptAt = now;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(GOOGLE_SECURETOKEN_CERTS_URL, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) {
+      throw new Error(`Cert endpoint returned ${resp.status}`);
+    }
+    const json = await resp.json();
+    if (!json || typeof json !== 'object' || Array.isArray(json)) {
+      throw new Error('Invalid cert response shape');
+    }
+    const maxAgeSec = parseMaxAgeSeconds(resp.headers.get('cache-control'));
+    cachedGoogleCerts = {
+      certs: json,
+      expiresAt: now + maxAgeSec * 1000,
+      lastAttemptAt: now,
+    };
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function decodeBase64UrlJson(segment) {
+  const buf = Buffer.from(segment, 'base64url');
+  return JSON.parse(buf.toString('utf8'));
+}
+
+async function verifyFirebaseIdToken(token) {
+  if (!FIREBASE_PROJECT_ID) return null;
+  if (typeof token !== 'string' || token.length < 32 || token.length > 8192) return null;
+
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) return null;
+
+  let header;
+  let payload;
+  try {
+    header = decodeBase64UrlJson(headerB64);
+    payload = decodeBase64UrlJson(payloadB64);
+  } catch {
+    return null;
+  }
+
+  // Enforce RS256 and a valid key ID strictly (reject alg:none / HS256 / confusion)
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    return null;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+  if (!payload || typeof payload !== 'object') return null;
+  if (payload.aud !== FIREBASE_PROJECT_ID) return null;
+  if (payload.iss !== expectedIssuer) return null;
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) return null;
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSec) return null;
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > nowSec + 60) return null;
+  if (payload.auth_time !== undefined && (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 60)) {
+    return null;
+  }
+
+  let certs;
+  try {
+    certs = await fetchGoogleSecureTokenCerts(false);
+    if (!Object.hasOwn(certs, header.kid) || typeof certs[header.kid] !== 'string') {
+      certs = await fetchGoogleSecureTokenCerts(true);
+    }
+  } catch {
+    return null;
+  }
+  const certPem = Object.hasOwn(certs, header.kid) ? certs[header.kid] : null;
+  if (typeof certPem !== 'string' || !certPem.includes('BEGIN CERTIFICATE')) {
+    return null;
+  }
+
+  const signature = Buffer.from(sigB64, 'base64url');
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  let signatureValid = false;
+  try {
+    signatureValid = verifier.verify(certPem, signature);
+  } catch {
+    signatureValid = false;
+  }
+  if (!signatureValid) return null;
+
+  const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  const emailVerified = payload.email_verified === true;
+  if (FIREBASE_REQUIRE_EMAIL_VERIFIED && (!emailVerified || !isValidEmail(email))) {
+    return null;
+  }
+
+  return {
+    uid: payload.sub,
+    email,
+    emailVerified,
+    name: typeof payload.name === 'string' ? payload.name.trim().slice(0, 120) : '',
+  };
+}
+
+async function resolveFirebaseSessionUser(claims) {
+  // Match by Firebase UID first for deterministic identity binding
+  const byUid = await dbQuery('SELECT * FROM users WHERE uid = ? LIMIT 1', [claims.uid]);
+  if (byUid.rows[0]) {
+    return { row: byUid.rows[0], authMethod: 'firebase' };
+  }
+
+  // Only fall back to email lookup when email_verified is true to prevent account takeover
+  if (claims.emailVerified && claims.email) {
+    const byEmail = await dbQuery('SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1', [claims.email]);
+    if (byEmail.rows[0]) {
+      return { row: byEmail.rows[0], authMethod: 'firebase' };
+    }
+  }
+
+  // Allow configured bootstrap master admin even before first SQL row exists
+  if (BOOTSTRAP_MASTER_EMAIL && claims.emailVerified && claims.email === BOOTSTRAP_MASTER_EMAIL) {
+    return {
+      row: {
+        uid: claims.uid,
+        tenant_id: DEFAULT_TENANT_ID,
+        name: claims.name || claims.email,
+        email: claims.email,
+        role: 'Administrator',
+        platform_role: 'Master Admin',
+        organisation: DEFAULT_ORG_NAME,
+        account_status: 'Active',
+        assigned_project_ids: '[]',
+        last_login_at: null,
+        created_at: null,
+        updated_at: null,
+      },
+      authMethod: 'firebase',
+    };
+  }
+
+  return { row: null, notProvisioned: true, authMethod: 'firebase' };
+}
+
 function effectiveRoles(row) {
   const email = String(row.email || '').trim().toLowerCase();
   let role = ORG_ROLES.includes(row.role) ? row.role : 'Site Engineer';
@@ -375,7 +554,28 @@ async function getSessionUser(req) {
 }
 
 async function requireAuth(req, res, requestedTenantId = null) {
-  const userRow = await getSessionUser(req);
+  let userRow = await getSessionUser(req);
+  let authMethod = 'sql-session';
+
+  if (!userRow) {
+    const rawBearer = extractRawBearer(req);
+    if (rawBearer && rawBearer.includes('.') && FIREBASE_PROJECT_ID) {
+      const claims = await verifyFirebaseIdToken(rawBearer);
+      if (claims) {
+        const resolved = await resolveFirebaseSessionUser(claims);
+        if (resolved.notProvisioned) {
+          res.status(403).json({
+            ok: false,
+            error: 'Verified Firebase account is not yet provisioned in this SQL workspace.',
+          });
+          return null;
+        }
+        userRow = resolved.row;
+        authMethod = 'firebase';
+      }
+    }
+  }
+
   if (!userRow) {
     res.status(401).json({ ok: false, error: 'Authentication required or session expired.' });
     return null;
@@ -409,7 +609,7 @@ async function requireAuth(req, res, requestedTenantId = null) {
     }
   }
 
-  return { userRow, user: publicUser(userRow), access, effectiveTenantId };
+  return { userRow, user: publicUser(userRow), access, effectiveTenantId, authMethod };
 }
 
 async function resolveDataTenant(req, res) {
@@ -457,6 +657,7 @@ async function handleApiRequest(req, res) {
         service: 'NG3GRIDX Node.js SQL Bridge',
         dbClient: DB_CLIENT,
         authRequiredOnDataRoutes: REQUIRE_AUTH_ON_DATA_ROUTES,
+        firebaseIdTokenAuthEnabled: Boolean(FIREBASE_PROJECT_ID),
         timestamp: new Date().toISOString(),
       });
     }

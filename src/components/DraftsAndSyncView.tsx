@@ -194,10 +194,15 @@ export function PendingSyncView() {
         <div>
           <div className="text-slate-500 inline-flex items-center gap-1">
             <HardDrive className="w-3.5 h-3.5" />
-            Offline Storage ({storageStats.photoCount} photo{storageStats.photoCount === 1 ? '' : 's'})
+            {storageStats.backend === 'indexeddb' ? 'IndexedDB' : 'localStorage'} ({storageStats.photoCount} photo{storageStats.photoCount === 1 ? '' : 's'})
           </div>
           <div className="font-semibold text-slate-900 mt-0.5 font-mono">
-            {formatBytesCompact(storageStats.totalUsedBytes)} / ~5.00 MB ({storageStats.percentUsed}%)
+            {formatBytesCompact(storageStats.totalUsedBytes)} / ~{formatBytesCompact(storageStats.limitBytes)} ({storageStats.percentUsed}%)
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {storageStats.backend === 'indexeddb'
+              ? 'Photo blobs stored in IndexedDB (~50 MB cap)'
+              : 'Fallback browser storage (~5 MB cap)'}
           </div>
         </div>
       </div>

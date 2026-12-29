@@ -134,6 +134,7 @@ export function FieldReportFormView() {
   const [photos, setPhotos] = useState<OfflineQueueItem['photos']>(existingDraft?.photos || []);
   const [photoTitle, setPhotoTitle] = useState('');
   const [photoActivityId, setPhotoActivityId] = useState('');
+  const [stampWatermark, setStampWatermark] = useState(true);
 
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
@@ -195,9 +196,25 @@ export function FieldReportFormView() {
       let quotaWarningShown: string | null = null;
       let skippedForQuota = 0;
 
+      const captureTime = now.toTimeString().slice(0, 5);
       for (const file of files.slice(0, 4)) {
-        const dataUrl = await compressImageFile(file, 900, 0.72);
-        const check = checkCanStoreAdditionalPhoto(dataUrl, runningDraftBytes);
+        const dataUrl = await compressImageFile(
+          file,
+          900,
+          0.72,
+          stampWatermark
+            ? {
+                projectLabel: selectedProject?.code || selectedProject?.name,
+                siteLabel: selectedSite?.name,
+                captureDate: reportDate,
+                captureTime,
+                gpsLat,
+                gpsLng,
+                gpsAccuracy,
+              }
+            : undefined
+        );
+        const check = checkCanStoreAdditionalPhoto(dataUrl, runningDraftBytes, offlineQueue);
         if (!check.ok) {
           skippedForQuota += 1;
           notify('error', check.error || 'Offline storage limit reached.');
@@ -856,6 +873,21 @@ export function FieldReportFormView() {
                 </select>
               </div>
 
+              <label className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={stampWatermark}
+                  onChange={(e) => setStampWatermark(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-amber-700 cursor-pointer"
+                />
+                <span className="text-xs text-slate-800 leading-snug">
+                  <span className="font-semibold">Stamp project, site, GPS &amp; timestamp on photo</span>
+                  <span className="block text-[11px] text-slate-500 mt-0.5">
+                    Burns tamper-evident site proof directly onto each attached image for consultant inspection &amp; claim records.
+                  </span>
+                </span>
+              </label>
+
               <label className="min-h-[56px] w-full flex items-center justify-center gap-2 border-2 border-dashed border-slate-300 rounded-lg px-4 py-4 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
                 <Camera className="w-5 h-5 text-amber-700" />
                 <span>Take Photo or Choose Images (max 8)</span>
@@ -873,7 +905,11 @@ export function FieldReportFormView() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {photos.map((p) => (
                     <div key={p.id} className="border border-slate-200 rounded-lg overflow-hidden bg-slate-50">
-                      <img src={p.dataUrl} alt={p.title} className="w-full h-28 object-cover" />
+                      <img
+                        src={p.dataUrl && !p.dataUrl.startsWith('idb://') ? p.dataUrl : undefined}
+                        alt={p.title}
+                        className="w-full h-28 object-cover bg-slate-200"
+                      />
                       <div className="p-2 flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-slate-900 truncate">{p.title}</div>

@@ -12,11 +12,12 @@ import {
   CartesianGrid,
   Legend,
 } from 'recharts';
-import { Filter, Database, ArrowUpRight, RotateCcw } from 'lucide-react';
+import { Filter, Database, ArrowUpRight, RotateCcw, FileText } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import { formatNaira } from '../utils/calculations';
 import { EmptyState, KpiCard, PageHeader, ProgressBar, StatusTag } from './ui/Primitives';
+import { PortfolioPdfBrief } from './PortfolioPdfBrief';
 
 const STATUS_COLORS: Record<string, string> = {
   Active: '#0f766e',
@@ -58,6 +59,7 @@ export function ExecutiveDashboardView() {
   const [dateFrom, setDateFrom] = useState('');
   const [seeding, setSeeding] = useState(false);
   const [detailMode, setDetailMode] = useState<'summary' | 'full'>('summary');
+  const [briefOpen, setBriefOpen] = useState(false);
 
   const states = useMemo(() => Array.from(new Set(projects.map((p) => p.state))).sort(), [projects]);
   const lgas = useMemo(
@@ -300,6 +302,14 @@ export function ExecutiveDashboardView() {
               className="px-3.5 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-800 rounded-lg hover:bg-slate-50 cursor-pointer"
             >
               Open GIS Map
+            </button>
+            <button
+              type="button"
+              onClick={() => setBriefOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-700 text-white rounded-lg hover:bg-amber-800 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Export PDF Brief
             </button>
             <button
               type="button"
@@ -566,6 +576,7 @@ export function ExecutiveDashboardView() {
           </div>
         </>
       )}
+      <PortfolioPdfBrief open={briefOpen} onClose={() => setBriefOpen(false)} />
     </div>
   );
 }

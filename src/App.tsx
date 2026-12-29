@@ -38,6 +38,7 @@ import {
   SessionWarningModal,
 } from './components/AuthGuards';
 import { DemoExpiredModal, DemoSessionBar } from './components/DemoSessionUI';
+import { DemoWalkthrough } from './components/DemoWalkthrough';
 import type { PageRoute, UserRole } from './types';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoginView } from './components/LoginView';
@@ -196,6 +197,7 @@ function WorkspaceShell() {
   } = useTenant();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [demoTourOpen, setDemoTourOpen] = useState(true);
 
   const canSwitchTenant = isPlatformUser || isDemoSession;
 
@@ -456,6 +458,8 @@ function WorkspaceShell() {
             onSwitchRole={switchDemoRole}
             onExtend={extendDemoSession}
             onEndDemo={() => endDemoSession()}
+            tourOpen={demoTourOpen}
+            onToggleTour={() => setDemoTourOpen((v) => !v)}
           />
         )}
         {/* Top Bar */}
@@ -637,10 +641,19 @@ function WorkspaceShell() {
         onExtend={extendSession}
         onLogout={logout}
       />
+      <DemoWalkthrough
+        open={isDemoSession && demoTourOpen && !demoExpired}
+        onClose={() => setDemoTourOpen(false)}
+        onSwitchRole={switchDemoRole}
+        onNavigate={(nextRoute) => navigate(nextRoute)}
+      />
       <DemoExpiredModal
         open={demoExpired}
         durationMinutes={demoDurationMinutes}
-        onRestart={(mins, role) => startDemoSession(mins, role)}
+        onRestart={(mins, role) => {
+          setDemoTourOpen(true);
+          startDemoSession(mins, role);
+        }}
         onExitToLogin={() => endDemoSession()}
       />
 

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Clock,
+  Compass,
   Copy,
   LogOut,
   Play,
@@ -152,12 +153,16 @@ export function DemoSessionBar({
   onSwitchRole,
   onExtend,
   onEndDemo,
+  tourOpen,
+  onToggleTour,
 }: {
   remainingSeconds: number;
   activeRole: UserRole;
   onSwitchRole: (role: UserRole) => void;
   onExtend: (extraMinutes: number) => void;
   onEndDemo: () => void;
+  tourOpen?: boolean;
+  onToggleTour?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const isLow = remainingSeconds <= 120;
@@ -221,6 +226,23 @@ export function DemoSessionBar({
             ))}
           </select>
         </label>
+
+        {onToggleTour && (
+          <button
+            type="button"
+            onClick={onToggleTour}
+            aria-pressed={Boolean(tourOpen)}
+            className={`h-7 inline-flex items-center gap-1 px-2 text-[11px] font-semibold border rounded-md cursor-pointer whitespace-nowrap ${
+              tourOpen
+                ? 'bg-amber-600 border-amber-500 text-white'
+                : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-amber-300'
+            }`}
+            title="Show or hide the guided demo walkthrough"
+          >
+            <Compass className="w-3 h-3" />
+            Tour
+          </button>
+        )}
 
         <button
           type="button"

@@ -63,4 +63,13 @@ h4,
   body {
     background: #ffffff !important;
   }
+  body.printing-brief > :not(#portfolio-pdf-brief-portal) {
+    display: none !important;
+  }
+  #portfolio-pdf-brief-portal {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
 }

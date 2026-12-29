@@ -50,6 +50,7 @@ import { laragonMysqlService } from '../services/laragonMysqlService';
 import {
   clearSyncedQueueItems,
   getSimulatedOffline,
+  hydrateOfflineQueueFromIndexedDb,
   loadOfflineQueue,
   removeQueueItem,
   setSimulatedOffline,
@@ -451,9 +452,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
   const [simulatedOffline, setSimulatedOfflineState] = useState<boolean>(() => getSimulatedOffline());
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueueItem[]>(() => loadOfflineQueue());
+  const offlineQueueRef = useRef<OfflineQueueItem[]>(offlineQueue);
   const [isSyncingQueue, setIsSyncingQueue] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const syncingRef = useRef(false);
+
+  useEffect(() => {
+    offlineQueueRef.current = offlineQueue;
+  }, [offlineQueue]);
+
+  useEffect(() => {
+    let active = true;
+    void hydrateOfflineQueueFromIndexedDb().then((hydrated) => {
+      if (!active) return;
+      offlineQueueRef.current = hydrated;
+      setOfflineQueue(hydrated);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isOnline = browserOnline && !simulatedOffline;
 
@@ -2698,17 +2716,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Offline Queue management
   const saveOfflineDraftOrQueue = useCallback((item: OfflineQueueItem) => {
-    const next = upsertQueueItem(item);
+    const next = upsertQueueItem(item, offlineQueueRef.current);
+    offlineQueueRef.current = next;
     setOfflineQueue(next);
   }, []);
 
   const removeFromOfflineQueue = useCallback((localId: string) => {
-    const next = removeQueueItem(localId);
+    const next = removeQueueItem(localId, offlineQueueRef.current);
+    offlineQueueRef.current = next;
     setOfflineQueue(next);
   }, []);
 
   const clearSyncedFromOfflineQueue = useCallback(() => {
-    const next = clearSyncedQueueItems();
+    const next = clearSyncedQueueItems(offlineQueueRef.current);
+    offlineQueueRef.current = next;
     setOfflineQueue(next);
   }, []);
 
@@ -2722,8 +2743,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { synced: 0, failed: 0, skipped: 0 };
       }
 
-      // Always read the latest persisted queue to prevent stale-closure duplicate uploads
-      const freshQueue = loadOfflineQueue();
+      // Always hydrate the latest persisted queue from IndexedDB so photos contain real dataUrls
+      const freshQueue = await hydrateOfflineQueueFromIndexedDb();
+      offlineQueueRef.current = freshQueue;
+      setOfflineQueue(freshQueue);
+
       const candidates = freshQueue.filter((item) => {
         if (item.syncState === 'Draft' || item.syncState === 'Synced' || item.syncState === 'Syncing') {
           return false;
@@ -2757,7 +2781,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           };
           const uploadedPhotoIds = new Set<string>(item.uploadedPhotoIds || []);
           try {
-            setOfflineQueue(upsertQueueItem(currentItem));
+            const next = upsertQueueItem(currentItem, offlineQueueRef.current);
+            offlineQueueRef.current = next;
+            setOfflineQueue(next);
           } catch {
             // Proceed even if storage is momentarily full so we can clear space after upload
           }
@@ -2781,7 +2807,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     uploadedPhotoIds: Array.from(uploadedPhotoIds),
                   };
                   try {
-                    setOfflineQueue(upsertQueueItem(currentItem));
+                    const next = upsertQueueItem(currentItem, offlineQueueRef.current);
+                    offlineQueueRef.current = next;
+                    setOfflineQueue(next);
                   } catch {
                     // non-fatal during active upload
                   }
@@ -2797,10 +2825,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               lastError: undefined,
             };
             try {
-              setOfflineQueue(upsertQueueItem(syncedItem));
+              const next = upsertQueueItem(syncedItem, offlineQueueRef.current);
+              offlineQueueRef.current = next;
+              setOfflineQueue(next);
             } catch {
               // If storage quota prevented updating the item with photo payloads, remove the synced duplicate
-              setOfflineQueue(removeQueueItem(item.localId));
+              const next = removeQueueItem(item.localId, offlineQueueRef.current);
+              offlineQueueRef.current = next;
+              setOfflineQueue(next);
             }
             synced += 1;
             notify(
@@ -2818,11 +2850,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               lastError: errText,
             };
             try {
-              setOfflineQueue(upsertQueueItem(failedItem));
+              const next = upsertQueueItem(failedItem, offlineQueueRef.current);
+              offlineQueueRef.current = next;
+              setOfflineQueue(next);
             } catch {
-              setOfflineQueue((prev) =>
-                prev.map((q) => (q.localId === item.localId ? failedItem : q))
-              );
+              setOfflineQueue((prev) => {
+                const next = prev.map((q) => (q.localId === item.localId ? failedItem : q));
+                offlineQueueRef.current = next;
+                return next;
+              });
             }
           }
         }
