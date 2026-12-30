@@ -27,6 +27,12 @@ import {
   ShieldCheck,
   Gavel,
   Mail,
+  HardDrive,
+  CalendarRange,
+  Sparkles,
+  UserCheck,
+  FileCheck,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AppProvider, useApp } from './context/AppContext';
@@ -63,6 +69,12 @@ import {
 } from './components/CommercialAndAdminViews';
 import { TendersAwardsView } from './components/TendersAwardsView';
 import { GmailInboxView } from './components/GmailInboxView';
+import { GoogleDriveManagerView } from './components/GoogleDriveManagerView';
+import { ComplianceVaultView } from './components/ComplianceVaultView';
+import { SiteVisitorsAndIncidentsView } from './components/SiteVisitorsAndIncidentsView';
+import { MilestoneClaimsView } from './components/MilestoneClaimsView';
+import { ProjectGanttView } from './components/ProjectGanttView';
+import { ProjectRiskForecastView } from './components/ProjectRiskForecastView';
 import { DEMO_BANNER_TEXT } from './data/demoSeedData';
 import { MasterAdminView } from './components/MasterAdminView';
 import { platformRoleHasPermission } from './config/permissions';
@@ -82,6 +94,7 @@ const NAV_GROUPS: {
     items: [
       { route: 'dashboard', label: 'Executive Dashboard', icon: LayoutDashboard },
       { route: 'projects', label: 'Projects', icon: FolderKanban },
+      { route: 'gantt', label: 'Gantt & Timeline', icon: CalendarRange },
       { route: 'map', label: 'GIS Project Map', icon: MapPin },
     ],
   },
@@ -99,15 +112,20 @@ const NAV_GROUPS: {
     title: 'Controls & Quality',
     items: [
       { route: 'risks-issues', label: 'Risks & Issues', icon: AlertTriangle },
+      { route: 'risk-forecast', label: 'Schedule & Risk Forecast', icon: Sparkles },
       { route: 'inspections', label: 'Inspections', icon: ClipboardCheck },
       { route: 'instructions', label: 'Consultant Instructions', icon: FileWarning },
+      { route: 'visitors', label: 'Site Visitors & Incidents', icon: UserCheck },
     ],
   },
   {
     title: 'Commercial & Admin',
     items: [
       { route: 'tenders', label: 'Tenders & Awards', icon: Gavel },
+      { route: 'claims', label: 'Milestone Claims', icon: FileSpreadsheet },
+      { route: 'compliance', label: 'Compliance Vault', icon: FileCheck },
       { route: 'gmail', label: 'Gmail Communications', icon: Mail },
+      { route: 'drive', label: 'Google Drive Files', icon: HardDrive },
       { route: 'payments', label: 'Payment Certificates', icon: Receipt },
       { route: 'variations', label: 'Variations', icon: GitBranch },
       { route: 'reports', label: 'Reports', icon: BarChart3 },
@@ -171,9 +189,9 @@ const ROLE_WORKSPACES: Record<
   },
   Subcontractor: {
     label: 'Work Package',
-    description: 'Assigned sites & reporting',
-    groupOrder: ['Field Reporting', 'Overview', 'Controls & Quality'],
-    mobileRoutes: ['projects', 'field-report', 'drafts', 'evidence'],
+    description: 'Assigned sites, claims & compliance',
+    groupOrder: ['Field Reporting', 'Commercial & Admin', 'Overview', 'Controls & Quality'],
+    mobileRoutes: ['projects', 'field-report', 'claims', 'compliance'],
   },
   'External Auditor': {
     label: 'Oversight Audit',
@@ -351,6 +369,19 @@ function WorkspaceShell() {
         return <TendersAwardsView />;
       case 'gmail':
         return <GmailInboxView />;
+      case 'drive':
+        return <GoogleDriveManagerView />;
+      case 'compliance':
+        return <ComplianceVaultView />;
+      case 'visitors':
+      case 'incidents':
+        return <SiteVisitorsAndIncidentsView />;
+      case 'claims':
+        return <MilestoneClaimsView />;
+      case 'gantt':
+        return <ProjectGanttView />;
+      case 'risk-forecast':
+        return <ProjectRiskForecastView />;
       case 'reports':
         return <ReportsView />;
       case 'users':
@@ -409,7 +440,8 @@ function WorkspaceShell() {
               const Icon = item.icon;
               const isActive =
                 route === item.route ||
-                (item.route === 'projects' && (route === 'project-details' || route === 'site-details'));
+                (item.route === 'projects' && (route === 'project-details' || route === 'site-details')) ||
+                (item.route === 'visitors' && route === 'incidents');
               const badge =
                 item.route === 'pending-sync' && pendingSyncCount > 0
                   ? pendingSyncCount
@@ -680,6 +712,10 @@ function WorkspaceShell() {
                   ? { route: 'payments', label: 'Payments', icon: Receipt }
                   : routeName === 'tenders'
                   ? { route: 'tenders', label: 'Tenders', icon: Gavel }
+                  : routeName === 'claims'
+                  ? { route: 'claims', label: 'Claims', icon: FileSpreadsheet }
+                  : routeName === 'compliance'
+                  ? { route: 'compliance', label: 'Compliance', icon: FileCheck }
                   : routeName === 'variations'
                   ? { route: 'variations', label: 'Variations', icon: GitBranch }
                   : routeName === 'reports'

@@ -588,6 +588,13 @@ export type PageRoute =
   | 'variations'
   | 'tenders'
   | 'gmail'
+  | 'drive'
+  | 'compliance'
+  | 'visitors'
+  | 'incidents'
+  | 'claims'
+  | 'gantt'
+  | 'risk-forecast'
   | 'reports'
   | 'users'
   | 'settings'
@@ -663,5 +670,63 @@ export interface DemoAuditLog {
   previousValue?: string;
   newValue?: string;
   createdAtMs: number;
+}
+
+export interface ComplianceDocument {
+  id: string;
+  tenantId?: string;
+  contractorName: string;
+  contractorUid: string;
+  docType: 'TCC' | 'Pension' | 'Insurance' | 'NSITF' | 'Other';
+  referenceNo: string;
+  expiryDate: string;
+  fileUrl?: string;
+  status: 'Valid' | 'Expiring Soon' | 'Expired';
+  updatedAt: string;
+  isDemo?: boolean;
+}
+
+export interface SiteVisitor {
+  id: string;
+  tenantId?: string;
+  projectId: string;
+  siteId: string;
+  visitorName: string;
+  organization: string;
+  purpose: string;
+  checkInDate: string;
+  checkOutDate?: string;
+  badgeNo: string;
+  approvedBy: string;
+  isDemo?: boolean;
+}
+
+export interface SafetyIncident {
+  id: string;
+  tenantId?: string;
+  projectId: string;
+  siteId: string;
+  incidentDate: string;
+  severity: 'Low' | 'Medium' | 'High' | 'Critical';
+  description: string;
+  reportedBy: string;
+  correctiveAction: string;
+  status: 'Open' | 'Investigating' | 'Resolved';
+  isDemo?: boolean;
+}
+
+export interface MilestoneClaim {
+  id: string;
+  tenantId?: string;
+  projectId: string;
+  tenderId?: string;
+  claimantName: string;
+  claimantUid: string;
+  claimAmount: number;
+  description: string;
+  status: 'Draft' | 'Submitted' | 'Under Valuation' | 'Approved' | 'Paid' | 'Rejected';
+  submittedAt: string;
+  updatedAt?: string;
+  isDemo?: boolean;
 }
 

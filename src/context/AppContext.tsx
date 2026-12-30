@@ -48,6 +48,10 @@ import type {
   Tenant,
   Tender,
   TenderBid,
+  ComplianceDocument,
+  SiteVisitor,
+  SafetyIncident,
+  MilestoneClaim,
   UserProfile,
   UserRole,
   Variation,
@@ -237,6 +241,10 @@ interface AppContextValue {
   variations: Variation[];
   tenders: Tender[];
   bids: TenderBid[];
+  complianceDocs: ComplianceDocument[];
+  siteVisitors: SiteVisitor[];
+  safetyIncidents: SafetyIncident[];
+  milestoneClaims: MilestoneClaim[];
   documents: ProjectDocument[];
   auditLogs: AuditLog[];
   teamDirectory: TeamDirectoryEntry[];
@@ -356,6 +364,14 @@ interface AppContextValue {
     createProjectNow: boolean;
   }) => Promise<string | null>;
   createDocument: (data: Omit<ProjectDocument, 'id'>) => Promise<string>;
+  createComplianceDoc: (data: Omit<ComplianceDocument, 'id' | 'updatedAt'>) => Promise<string>;
+  updateComplianceDoc: (id: string, data: Partial<ComplianceDocument>) => Promise<void>;
+  createSiteVisitor: (data: Omit<SiteVisitor, 'id'>) => Promise<string>;
+  updateSiteVisitor: (id: string, data: Partial<SiteVisitor>) => Promise<void>;
+  createSafetyIncident: (data: Omit<SafetyIncident, 'id'>) => Promise<string>;
+  updateSafetyIncident: (id: string, data: Partial<SafetyIncident>) => Promise<void>;
+  createMilestoneClaim: (data: Omit<MilestoneClaim, 'id' | 'claimantUid' | 'submittedAt' | 'updatedAt'>) => Promise<string>;
+  updateMilestoneClaim: (id: string, data: Partial<MilestoneClaim>) => Promise<void>;
   updateUserAdmin: (
     uid: string,
     patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds' | 'tenantId' | 'platformRole'>>
@@ -462,6 +478,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [allVariations, setVariations] = useState<Variation[]>([]);
   const [allTenders, setTenders] = useState<Tender[]>([]);
   const [allBids, setBids] = useState<TenderBid[]>([]);
+  const [allComplianceDocs, setComplianceDocs] = useState<ComplianceDocument[]>([]);
+  const [allSiteVisitors, setSiteVisitors] = useState<SiteVisitor[]>([]);
+  const [allSafetyIncidents, setSafetyIncidents] = useState<SafetyIncident[]>([]);
+  const [allMilestoneClaims, setMilestoneClaims] = useState<MilestoneClaim[]>([]);
   const [allDocuments, setDocuments] = useState<ProjectDocument[]>([]);
   const [allAuditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [allTeamDirectory, setTeamDirectory] = useState<TeamDirectoryEntry[]>([]);
@@ -556,6 +576,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return true;
       }),
     [allBids, activeTenantId, activeRole, profile]
+  );
+  const complianceDocs = useMemo(
+    () =>
+      allComplianceDocs.filter((d) => {
+        if (!inTenant(d, activeTenantId)) return false;
+        if (activeRole === 'Subcontractor' && profile && d.contractorUid !== profile.uid) {
+          return false;
+        }
+        return true;
+      }),
+    [allComplianceDocs, activeTenantId, activeRole, profile]
+  );
+  const siteVisitors = useMemo(() => allSiteVisitors.filter(inScope), [allSiteVisitors, inScope]);
+  const safetyIncidents = useMemo(() => allSafetyIncidents.filter(inScope), [allSafetyIncidents, inScope]);
+  const milestoneClaims = useMemo(
+    () =>
+      allMilestoneClaims.filter((c) => {
+        if (!inScope(c)) return false;
+        if (activeRole === 'Subcontractor' && profile && c.claimantUid !== profile.uid) {
+          return false;
+        }
+        return true;
+      }),
+    [allMilestoneClaims, inScope, activeRole, profile]
   );
   const documents = useMemo(() => allDocuments.filter(inScope), [allDocuments, inScope]);
   const auditLogs = useMemo(() => allAuditLogs.filter((x) => inTenant(x, activeTenantId)), [allAuditLogs, activeTenantId]);
@@ -1126,6 +1170,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         varSnap,
         tenderSnap,
         bidSnap,
+        compSnap,
+        visitSnap,
+        incSnap,
+        claimSnap,
         docSnap,
         logSnap,
         dirSnap,
@@ -1173,6 +1221,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 : scopedQ('bids', 300)
             ).catch(() => null)
           : Promise.resolve(null),
+        getDocs(scopedQ('complianceDocs', 200)).catch(() => null),
+        getDocs(scopedQ('siteVisitors', 200)).catch(() => null),
+        getDocs(scopedQ('safetyIncidents', 200)).catch(() => null),
+        getDocs(scopedQ('milestoneClaims', 200)).catch(() => null),
         getDocs(scopedQ('documents', 200)),
         getDocs(scopedQ('auditLogs', 200)),
         getDocs(scopedQ('teamDirectory', 150)),
@@ -1209,6 +1261,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         bidSnap
           ? bidSnap.docs
               .map((d) => ({ ...(d.data() as Omit<TenderBid, 'id'>), id: d.id }))
+              .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''))
+          : []
+      );
+      setComplianceDocs(
+        compSnap
+          ? compSnap.docs.map((d) => ({ ...(d.data() as Omit<ComplianceDocument, 'id'>), id: d.id }))
+          : []
+      );
+      setSiteVisitors(
+        visitSnap
+          ? visitSnap.docs
+              .map((d) => ({ ...(d.data() as Omit<SiteVisitor, 'id'>), id: d.id }))
+              .sort((a, b) => (b.checkInDate || '').localeCompare(a.checkInDate || ''))
+          : []
+      );
+      setSafetyIncidents(
+        incSnap
+          ? incSnap.docs
+              .map((d) => ({ ...(d.data() as Omit<SafetyIncident, 'id'>), id: d.id }))
+              .sort((a, b) => (b.incidentDate || '').localeCompare(a.incidentDate || ''))
+          : []
+      );
+      setMilestoneClaims(
+        claimSnap
+          ? claimSnap.docs
+              .map((d) => ({ ...(d.data() as Omit<MilestoneClaim, 'id'>), id: d.id }))
               .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''))
           : []
       );
@@ -1651,6 +1729,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setVariations([]);
     setTenders([]);
     setBids([]);
+    setComplianceDocs([]);
+    setSiteVisitors([]);
+    setSafetyIncidents([]);
+    setMilestoneClaims([]);
     setDocuments([]);
     setAuditLogs([]);
     setTeamDirectory([]);
@@ -1675,6 +1757,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setVariations(bundle.variations);
       setTenders(bundle.tenders);
       setBids(bundle.bids);
+      setComplianceDocs(bundle.complianceDocs);
+      setSiteVisitors(bundle.siteVisitors);
+      setSafetyIncidents(bundle.safetyIncidents);
+      setMilestoneClaims(bundle.milestoneClaims);
       setDocuments(bundle.documents);
       setTeamDirectory(bundle.teamDirectory);
       setAuditLogs(bundle.auditLogs);
@@ -2192,6 +2278,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setVariations(bundle.variations);
       setTenders(bundle.tenders);
       setBids(bundle.bids);
+      setComplianceDocs(bundle.complianceDocs);
+      setSiteVisitors(bundle.siteVisitors);
+      setSafetyIncidents(bundle.safetyIncidents);
+      setMilestoneClaims(bundle.milestoneClaims);
       setDocuments(bundle.documents);
       setAuditLogs(bundle.auditLogs);
       notify('success', 'Demonstration portfolios synced to Laragon MySQL.');
@@ -2214,6 +2304,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       for (const ci of bundle.instructions) batch.set(doc(db, 'instructions', ci.id), ci);
       for (const tnd of bundle.tenders) batch.set(doc(db, 'tenders', tnd.id), tnd);
       for (const bd of bundle.bids) batch.set(doc(db, 'bids', bd.id), bd);
+      for (const cd of bundle.complianceDocs) batch.set(doc(db, 'complianceDocs', cd.id), cd);
+      for (const sv of bundle.siteVisitors) batch.set(doc(db, 'siteVisitors', sv.id), sv);
+      for (const si of bundle.safetyIncidents) batch.set(doc(db, 'safetyIncidents', si.id), si);
+      for (const mc of bundle.milestoneClaims) batch.set(doc(db, 'milestoneClaims', mc.id), mc);
       for (const pc of bundle.paymentCertificates) batch.set(doc(db, 'paymentCertificates', pc.id), pc);
       for (const v of bundle.variations) batch.set(doc(db, 'variations', v.id), v);
       for (const dc of bundle.documents) batch.set(doc(db, 'documents', dc.id), dc);
@@ -3358,6 +3452,231 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [authProvider, activeTenantId, addAuditLog, notify]
   );
 
+  const createComplianceDoc = useCallback(
+    async (data: Omit<ComplianceDocument, 'id' | 'updatedAt'>) => {
+      const id = makeId('comp');
+      const nowIso = new Date().toISOString();
+      const record: ComplianceDocument = {
+        id,
+        tenantId: activeTenantId,
+        contractorName: data.contractorName.trim(),
+        contractorUid: data.contractorUid || currentUserId || 'vendor-external',
+        docType: data.docType,
+        referenceNo: data.referenceNo.trim(),
+        expiryDate: data.expiryDate,
+        status: data.status,
+        updatedAt: nowIso,
+        ...(data.fileUrl?.trim() ? { fileUrl: data.fileUrl.trim() } : {}),
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'complianceDocs', id), record);
+        }
+        setComplianceDocs((prev) => [record, ...prev]);
+        await addAuditLog('Uploaded Compliance Certificate', 'ComplianceDocument', id, '', `${record.contractorName} · ${record.docType}`);
+        notify('success', `Compliance document ${record.referenceNo} saved.`);
+        return id;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `complianceDocs/${id}`);
+      }
+    },
+    [authProvider, activeTenantId, currentUserId, addAuditLog, notify]
+  );
+
+  const updateComplianceDoc = useCallback(
+    async (id: string, data: Partial<ComplianceDocument>) => {
+      const prev = allComplianceDocs.find((d) => d.id === id);
+      if (!prev) return;
+      const nowIso = new Date().toISOString();
+      const merged: ComplianceDocument = {
+        ...prev,
+        ...data,
+        id,
+        tenantId: prev.tenantId || activeTenantId,
+        updatedAt: nowIso,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'complianceDocs', id), merged);
+        }
+        setComplianceDocs((list) => list.map((d) => (d.id === id ? merged : d)));
+        await addAuditLog('Updated Compliance Certificate', 'ComplianceDocument', id, prev.status, merged.status);
+        notify('success', `Certificate ${merged.referenceNo} updated.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `complianceDocs/${id}`);
+      }
+    },
+    [allComplianceDocs, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const createSiteVisitor = useCallback(
+    async (data: Omit<SiteVisitor, 'id'>) => {
+      const id = makeId('vst');
+      const record: SiteVisitor = {
+        id,
+        tenantId: activeTenantId,
+        projectId: data.projectId,
+        siteId: data.siteId || 'site-general',
+        visitorName: data.visitorName.trim(),
+        organization: data.organization.trim(),
+        purpose: data.purpose.trim(),
+        checkInDate: data.checkInDate,
+        badgeNo: data.badgeNo.trim(),
+        approvedBy: data.approvedBy.trim(),
+        ...(data.checkOutDate ? { checkOutDate: data.checkOutDate } : {}),
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'siteVisitors', id), record);
+        }
+        setSiteVisitors((prev) => [record, ...prev]);
+        await addAuditLog('Logged Site Visitor', 'SiteVisitor', id, '', `${record.visitorName} (${record.badgeNo})`);
+        notify('success', `Visitor log recorded for ${record.visitorName}.`);
+        return id;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `siteVisitors/${id}`);
+      }
+    },
+    [authProvider, activeTenantId, addAuditLog, notify]
+  );
+
+  const updateSiteVisitor = useCallback(
+    async (id: string, data: Partial<SiteVisitor>) => {
+      const prev = allSiteVisitors.find((v) => v.id === id);
+      if (!prev) return;
+      const merged: SiteVisitor = {
+        ...prev,
+        ...data,
+        id,
+        tenantId: prev.tenantId || activeTenantId,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'siteVisitors', id), merged);
+        }
+        setSiteVisitors((list) => list.map((v) => (v.id === id ? merged : v)));
+        await addAuditLog('Updated Site Visitor', 'SiteVisitor', id, prev.checkOutDate || 'On Site', merged.checkOutDate || 'Updated');
+        notify('success', `Visitor record for ${merged.visitorName} updated.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `siteVisitors/${id}`);
+      }
+    },
+    [allSiteVisitors, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const createSafetyIncident = useCallback(
+    async (data: Omit<SafetyIncident, 'id'>) => {
+      const id = makeId('inc');
+      const record: SafetyIncident = {
+        id,
+        tenantId: activeTenantId,
+        projectId: data.projectId,
+        siteId: data.siteId || 'site-general',
+        incidentDate: data.incidentDate,
+        severity: data.severity,
+        description: data.description.trim(),
+        reportedBy: data.reportedBy.trim(),
+        correctiveAction: data.correctiveAction.trim(),
+        status: data.status || 'Open',
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'safetyIncidents', id), record);
+        }
+        setSafetyIncidents((prev) => [record, ...prev]);
+        await addAuditLog('Reported Safety Incident', 'SafetyIncident', id, '', `${record.severity}: ${record.description.slice(0, 80)}`);
+        notify('success', 'Safety incident logged.');
+        return id;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `safetyIncidents/${id}`);
+      }
+    },
+    [authProvider, activeTenantId, addAuditLog, notify]
+  );
+
+  const updateSafetyIncident = useCallback(
+    async (id: string, data: Partial<SafetyIncident>) => {
+      const prev = allSafetyIncidents.find((i) => i.id === id);
+      if (!prev) return;
+      const merged: SafetyIncident = {
+        ...prev,
+        ...data,
+        id,
+        tenantId: prev.tenantId || activeTenantId,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'safetyIncidents', id), merged);
+        }
+        setSafetyIncidents((list) => list.map((i) => (i.id === id ? merged : i)));
+        await addAuditLog('Updated Safety Incident', 'SafetyIncident', id, prev.status, merged.status);
+        notify('success', `Incident marked as ${merged.status}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `safetyIncidents/${id}`);
+      }
+    },
+    [allSafetyIncidents, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const createMilestoneClaim = useCallback(
+    async (data: Omit<MilestoneClaim, 'id' | 'claimantUid' | 'submittedAt' | 'updatedAt'>) => {
+      if (!currentUserId) throw new Error('Not signed in');
+      const id = makeId('claim');
+      const nowIso = new Date().toISOString();
+      const record: MilestoneClaim = {
+        id,
+        tenantId: activeTenantId,
+        projectId: data.projectId,
+        claimantName: data.claimantName.trim(),
+        claimantUid: currentUserId,
+        claimAmount: Number(data.claimAmount),
+        description: data.description.trim(),
+        status: data.status || 'Submitted',
+        submittedAt: nowIso,
+        updatedAt: nowIso,
+        ...(data.tenderId?.trim() ? { tenderId: data.tenderId.trim() } : {}),
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'milestoneClaims', id), record);
+        }
+        setMilestoneClaims((prev) => [record, ...prev]);
+        await addAuditLog('Submitted Milestone Claim', 'MilestoneClaim', id, '', `${record.claimantName} (${record.claimAmount})`);
+        notify('success', 'Milestone claim submitted for valuation.');
+        return id;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `milestoneClaims/${id}`);
+      }
+    },
+    [currentUserId, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const updateMilestoneClaim = useCallback(
+    async (id: string, data: Partial<MilestoneClaim>) => {
+      const prev = allMilestoneClaims.find((c) => c.id === id);
+      if (!prev) return;
+      const nowIso = new Date().toISOString();
+      const merged: MilestoneClaim = {
+        ...prev,
+        ...data,
+        id,
+        tenantId: prev.tenantId || activeTenantId,
+        updatedAt: nowIso,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'milestoneClaims', id), merged);
+        }
+        setMilestoneClaims((list) => list.map((c) => (c.id === id ? merged : c)));
+        await addAuditLog('Updated Milestone Claim', 'MilestoneClaim', id, prev.status, merged.status);
+        notify('success', `Claim updated to ${merged.status}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `milestoneClaims/${id}`);
+      }
+    },
+    [allMilestoneClaims, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
   const updateUserAdmin = useCallback(
     async (
       uid: string,
@@ -3808,6 +4127,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     variations,
     tenders,
     bids,
+    complianceDocs,
+    siteVisitors,
+    safetyIncidents,
+    milestoneClaims,
     documents,
     auditLogs,
     teamDirectory,
@@ -3874,6 +4197,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateBid,
     awardTenderAndCreateProject,
     createDocument,
+    createComplianceDoc,
+    updateComplianceDoc,
+    createSiteVisitor,
+    updateSiteVisitor,
+    createSafetyIncident,
+    updateSafetyIncident,
+    createMilestoneClaim,
+    updateMilestoneClaim,
     updateUserAdmin,
     updateUserPlatformRole,
     createTenant,

@@ -15,6 +15,10 @@ import type {
   Tenant,
   Tender,
   TenderBid,
+  ComplianceDocument,
+  SiteVisitor,
+  SafetyIncident,
+  MilestoneClaim,
   Variation,
 } from '../types';
 
@@ -2785,24 +2789,105 @@ export function buildDemoSeedBundle(ownerUid: string, ownerName: string) {
     },
   ];
 
-  return {
-    tenants,
-    teamDirectory: [...stampGov(teamDirectory), ...privTeamDirectory, ...apexTeamDirectory, ...meridianTeamDirectory],
-    projects: [...stampGov(projects), ...privProjects, ...apexProjects, ...meridianProjects],
-    sites: [...stampGov(sites), ...privSites, ...apexSites, ...meridianSites],
-    activities: [...stampGov(activities), ...privActivities, ...apexActivities, ...meridianActivities],
-    fieldReports: [...stampGov(fieldReports), ...privFieldReports, ...apexFieldReports],
-    evidence: [...stampGov(evidence), ...privEvidence, ...apexEvidence, ...meridianEvidence],
-    risks: [...stampGov(risks), ...privRisks],
-    issues: [...stampGov(issues), ...privIssues],
-    inspections: [...stampGov(inspections), ...privInspections],
-    instructions: [...stampGov(instructions), ...privInstructions],
-    tenders: [...govTenders, ...privTenders],
-    bids: [...govBids, ...privBids],
-    paymentCertificates: [...stampGov(paymentCertificates), ...privPaymentCertificates, ...apexPayments, ...meridianPayments],
-    variations: [...stampGov(variations), ...privVariations],
-    documents: [...stampGov(documents), ...privDocuments],
-    auditLogs: [...stampGov(auditLogs), ...privAuditLogs, ...apexAuditLogs, ...meridianAuditLogs],
-  };
-}
+    const complianceDocs: ComplianceDocument[] = [
+      {
+        id: 'doc-comp-1',
+        tenantId: GOV_TENANT_ID,
+        contractorName: 'Meridian Civil Engineering Ltd',
+        contractorUid: 'vendor-meridian',
+        docType: 'TCC',
+        referenceNo: 'FIRS-TCC-2026-98421',
+        expiryDate: '2027-06-30',
+        status: 'Valid',
+        updatedAt: nowIso,
+        isDemo: true,
+      },
+      {
+        id: 'doc-comp-2',
+        tenantId: GOV_TENANT_ID,
+        contractorName: 'VoltGrid Power & Systems Ltd',
+        contractorUid: 'vendor-voltgrid',
+        docType: 'Pension',
+        referenceNo: 'PEN-CERT-2025-1104',
+        expiryDate: '2027-01-15',
+        status: 'Valid',
+        updatedAt: nowIso,
+        isDemo: true,
+      },
+    ];
+
+    const siteVisitors: SiteVisitor[] = [
+      {
+        id: 'vst-1',
+        tenantId: GOV_TENANT_ID,
+        projectId: 'proj-fct-outer',
+        siteId: 'site-fct-1',
+        visitorName: 'Dr. Aliyu Mohammed',
+        organization: 'Federal Ministry of Works Inspection Unit',
+        purpose: 'Monthly geotechnical audit & bridge pier alignment verification',
+        checkInDate: '2026-12-28T09:30:00Z',
+        checkOutDate: '2026-12-28T14:15:00Z',
+        badgeNo: 'FMW-VST-042',
+        approvedBy: 'Engr. Babatunde Adewale',
+        isDemo: true,
+      },
+    ];
+
+    const safetyIncidents: SafetyIncident[] = [
+      {
+        id: 'inc-1',
+        tenantId: GOV_TENANT_ID,
+        projectId: 'proj-fct-outer',
+        siteId: 'site-fct-1',
+        incidentDate: daysAgo(4),
+        severity: 'Medium',
+        description: 'Minor hydraulic hose leak on excavating rig #4 near abutment.',
+        reportedBy: 'HSE Officer Emmanuel',
+        correctiveAction: 'Rig shut down immediately, hydraulic line replaced and absorbent pads deployed.',
+        status: 'Resolved',
+        isDemo: true,
+      },
+    ];
+
+    const milestoneClaims: MilestoneClaim[] = [
+      {
+        id: 'claim-1',
+        tenantId: GOV_TENANT_ID,
+        projectId: 'proj-fct-outer',
+        tenderId: 'tnd-gov-fct-expressway',
+        claimantName: 'Meridian Civil Engineering Ltd',
+        claimantUid: 'vendor-meridian',
+        claimAmount: 2450000000,
+        description: 'Mobilisation & piling completion for Interchange Lot 5 Stage 1.',
+        status: 'Under Valuation',
+        submittedAt: '2026-12-24T10:00:00Z',
+        updatedAt: nowIso,
+        isDemo: true,
+      },
+    ];
+
+    return {
+      tenants,
+      teamDirectory: [...stampGov(teamDirectory), ...privTeamDirectory, ...apexTeamDirectory, ...meridianTeamDirectory],
+      projects: [...stampGov(projects), ...privProjects, ...apexProjects, ...meridianProjects],
+      sites: [...stampGov(sites), ...privSites, ...apexSites, ...meridianSites],
+      activities: [...stampGov(activities), ...privActivities, ...apexActivities, ...meridianActivities],
+      fieldReports: [...stampGov(fieldReports), ...privFieldReports, ...apexFieldReports],
+      evidence: [...stampGov(evidence), ...privEvidence, ...apexEvidence, ...meridianEvidence],
+      risks: [...stampGov(risks), ...privRisks],
+      issues: [...stampGov(issues), ...privIssues],
+      inspections: [...stampGov(inspections), ...privInspections],
+      instructions: [...stampGov(instructions), ...privInstructions],
+      tenders: [...govTenders, ...privTenders],
+      bids: [...govBids, ...privBids],
+      complianceDocs,
+      siteVisitors,
+      safetyIncidents,
+      milestoneClaims,
+      paymentCertificates: [...stampGov(paymentCertificates), ...privPaymentCertificates, ...apexPayments, ...meridianPayments],
+      variations: [...stampGov(variations), ...privVariations],
+      documents: [...stampGov(documents), ...privDocuments],
+      auditLogs: [...stampGov(auditLogs), ...privAuditLogs, ...apexAuditLogs, ...meridianAuditLogs],
+    };
+  }
 
