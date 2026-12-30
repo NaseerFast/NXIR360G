@@ -9,7 +9,7 @@ import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId);
 export const auth = getAuth(app);
 export const authPersistenceReady = setPersistence(auth, browserSessionPersistence).catch((err) => {
   console.warn('Could not enforce browser session persistence:', err);
@@ -73,9 +73,13 @@ export async function testConnection(): Promise<boolean> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+  } catch (error: any) {
+    const msg = error?.message || String(error);
+    if (msg.includes('permission-denied') || msg.includes('not-found') || msg.includes('Missing or insufficient permissions')) {
+      return true;
+    }
+    if (msg.includes('offline') || msg.includes('failed to get document')) {
+      console.warn('Firestore connection check: client is offline or connecting.');
       return false;
     }
     return true;

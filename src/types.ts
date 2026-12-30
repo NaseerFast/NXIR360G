@@ -587,6 +587,7 @@ export type PageRoute =
   | 'payments'
   | 'variations'
   | 'tenders'
+  | 'gmail'
   | 'reports'
   | 'users'
   | 'settings'

@@ -552,6 +552,21 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
     label: 'Variations',
     description: 'Contract variations and change orders.',
   },
+  gmail: {
+    roles: [
+      'Administrator',
+      'Executive',
+      'Project Manager',
+      'Procurement Officer',
+      'Finance',
+      'Quantity Surveyor',
+      'External Auditor',
+      'Document Controller',
+    ],
+    requiredPermission: 'reports.view',
+    label: 'Gmail Communications',
+    description: 'Google Workspace Gmail integration for project correspondence.',
+  },
   reports: {
     roles: [
       'Administrator',

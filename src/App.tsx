@@ -26,6 +26,7 @@ import {
   Building2,
   ShieldCheck,
   Gavel,
+  Mail,
 } from 'lucide-react';
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AppProvider, useApp } from './context/AppContext';
@@ -61,6 +62,7 @@ import {
   VariationsView,
 } from './components/CommercialAndAdminViews';
 import { TendersAwardsView } from './components/TendersAwardsView';
+import { GmailInboxView } from './components/GmailInboxView';
 import { DEMO_BANNER_TEXT } from './data/demoSeedData';
 import { MasterAdminView } from './components/MasterAdminView';
 import { platformRoleHasPermission } from './config/permissions';
@@ -105,6 +107,7 @@ const NAV_GROUPS: {
     title: 'Commercial & Admin',
     items: [
       { route: 'tenders', label: 'Tenders & Awards', icon: Gavel },
+      { route: 'gmail', label: 'Gmail Communications', icon: Mail },
       { route: 'payments', label: 'Payment Certificates', icon: Receipt },
       { route: 'variations', label: 'Variations', icon: GitBranch },
       { route: 'reports', label: 'Reports', icon: BarChart3 },
@@ -346,6 +349,8 @@ function WorkspaceShell() {
         return <VariationsView />;
       case 'tenders':
         return <TendersAwardsView />;
+      case 'gmail':
+        return <GmailInboxView />;
       case 'reports':
         return <ReportsView />;
       case 'users':
