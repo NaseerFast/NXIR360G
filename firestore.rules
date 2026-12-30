@@ -175,11 +175,64 @@ service cloud.firestore {
         'Administrator',
         'Executive',
         'Project Manager',
+        'Procurement Officer',
         'Finance',
         'Quantity Surveyor',
         'Consultant',
         'External Auditor'
       ]);
+    }
+
+    function isTenderInternalViewer() {
+      return isPlatformStaff() || (isOrgMember() && myRole() in [
+        'Administrator',
+        'Executive',
+        'Project Manager',
+        'Procurement Officer',
+        'Consultant',
+        'Finance',
+        'Quantity Surveyor',
+        'HSE Officer',
+        'QA/QC Inspector',
+        'Document Controller',
+        'External Auditor'
+      ]);
+    }
+
+    function isTenderManager() {
+      return isAdmin() || (
+        isVerified()
+        && myRole() in ['Procurement Officer', 'Project Manager']
+        && hasActiveWorkspaceAccess()
+      );
+    }
+
+    function isTenderTechEvaluator() {
+      return isTenderManager() || (
+        isVerified()
+        && myRole() in ['Consultant', 'QA/QC Inspector', 'HSE Officer']
+        && hasActiveWorkspaceAccess()
+      );
+    }
+
+    function isTenderFinEvaluator() {
+      return isAdmin() || (
+        isVerified()
+        && myRole() in ['Procurement Officer', 'Quantity Surveyor', 'Finance']
+        && hasActiveWorkspaceAccess()
+      );
+    }
+
+    function isTenderAwardApprover() {
+      return isAdmin() || (
+        isVerified()
+        && myRole() == 'Executive'
+        && hasActiveWorkspaceAccess()
+      );
+    }
+
+    function isTenderBidder() {
+      return isOrgMember() && myRole() == 'Subcontractor';
     }
 
     function isNonEmptyStr(val, maxLen) {
@@ -207,7 +260,8 @@ service cloud.firestore {
         'Subcontractor',
         'External Auditor',
         'QA/QC Inspector',
-        'Document Controller'
+        'Document Controller',
+        'Procurement Officer'
       ];
     }
 
@@ -450,6 +504,74 @@ service cloud.firestore {
         && isOptStr(data, 'notes', 600);
     }
 
+    function isValidTender(data) {
+      return data.keys().hasAll([
+          'referenceCode', 'title', 'clientMda', 'estimatedValue',
+          'closingDate', 'technicalWeight', 'financialWeight',
+          'status', 'visibility', 'createdByUid'
+        ])
+        && isNonEmptyStr(data.referenceCode, 64)
+        && data.referenceCode.matches('^[A-Za-z0-9\\-_\\/]+$')
+        && isNonEmptyStr(data.title, 200)
+        && isNonEmptyStr(data.clientMda, 160)
+        && data.estimatedValue is number && data.estimatedValue >= 0
+        && isNonEmptyStr(data.closingDate, 32)
+        && data.technicalWeight is number && data.technicalWeight >= 0 && data.technicalWeight <= 100
+        && data.financialWeight is number && data.financialWeight >= 0 && data.financialWeight <= 100
+        && data.status in ['Draft', 'Open for Bids', 'Closed', 'Under Evaluation', 'Pending Award Approval', 'Awarded', 'Cancelled']
+        && data.visibility in ['Open', 'Invited']
+        && isNonEmptyStr(data.createdByUid, 128)
+        && isOptStr(data, 'tenantId', 64)
+        && isOptStr(data, 'projectType', 80)
+        && isOptStr(data, 'state', 80)
+        && isOptStr(data, 'lga', 120)
+        && isOptStr(data, 'location', 240)
+        && isOptStr(data, 'description', 2000)
+        && (!('invitedBidderEmails' in data) || (data.invitedBidderEmails is list && data.invitedBidderEmails.size() <= 50))
+        && isOptStr(data, 'recommendedBidId', 128)
+        && isOptStr(data, 'awardedBidId', 128)
+        && isOptStr(data, 'awardedContractorName', 160)
+        && isOptNum(data, 'awardedValue')
+        && isOptStr(data, 'awardReference', 80)
+        && isOptStr(data, 'awardedAt', 40)
+        && isOptStr(data, 'awardedByUid', 128)
+        && isOptStr(data, 'awardedByName', 160)
+        && isOptStr(data, 'awardedProjectId', 128)
+        && isOptStr(data, 'decisionNote', 1000)
+        && isOptStr(data, 'createdByName', 160)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidTenderBid(data) {
+      return data.keys().hasAll([
+          'tenderId', 'bidderName', 'bidderEmail', 'bidderUid',
+          'submittedByUid', 'isLoggedInternally', 'bidAmount',
+          'deliveryMonths', 'complianceDeclared', 'status', 'submittedAt'
+        ])
+        && isNonEmptyStr(data.tenderId, 128)
+        && isNonEmptyStr(data.bidderName, 160)
+        && isNonEmptyStr(data.bidderEmail, 200)
+        && isNonEmptyStr(data.bidderUid, 128)
+        && isNonEmptyStr(data.submittedByUid, 128)
+        && data.isLoggedInternally is bool
+        && data.bidAmount is number && data.bidAmount >= 0
+        && data.deliveryMonths is number && data.deliveryMonths >= 1 && data.deliveryMonths <= 120
+        && data.complianceDeclared is bool
+        && data.status in ['Submitted', 'Under Review', 'Shortlisted', 'Recommended', 'Awarded', 'Not Selected', 'Disqualified']
+        && isNonEmptyStr(data.submittedAt, 40)
+        && isOptStr(data, 'tenantId', 64)
+        && isOptStr(data, 'proposalSummary', 2000)
+        && isOptStr(data, 'technicalProposalRef', 120)
+        && (!('technicalScore' in data) || (data.technicalScore is number && data.technicalScore >= 0 && data.technicalScore <= 100))
+        && isOptStr(data, 'technicalRemarks', 1000)
+        && isOptStr(data, 'technicalEvaluatedBy', 160)
+        && (!('financialScore' in data) || (data.financialScore is number && data.financialScore >= 0 && data.financialScore <= 100))
+        && isOptStr(data, 'financialRemarks', 1000)
+        && isOptStr(data, 'financialEvaluatedBy', 160)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
     function isValidAuditLog(data) {
       return data.keys().hasAll(['userId', 'action', 'recordType', 'recordId', 'timestamp'])
         && isNonEmptyStr(data.userId, 128)
@@ -608,10 +730,11 @@ service cloud.firestore {
     }
 
     // Projects (strictly tenant-isolated; cross-tenant read only for platform staff)
+    // Executive & Admin may also create a project when converting an awarded tender.
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(projectId) && isManagerOrAdmin() && incomingTenantMatches() && isValidProject(incoming());
+      allow create: if isValidId(projectId) && (isManagerOrAdmin() || isTenderAwardApprover()) && incomingTenantMatches() && isValidProject(incoming());
       allow update: if isValidId(projectId) && isManagerOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidProject(incoming()) && incoming().ownerId == existing().ownerId;
       allow delete: if isValidId(projectId) && isAdmin() && docTenantMatches();
     }
@@ -715,6 +838,68 @@ service cloud.firestore {
       allow create: if isValidId(variationId) && isFinanceOrAdmin() && incomingTenantMatches() && isValidVariation(incoming());
       allow update: if isValidId(variationId) && isFinanceOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidVariation(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(variationId) && isAdmin() && docTenantMatches();
+    }
+
+    // Procurement Tenders / RFPs (tenant-isolated; Subcontractors see only published tenders)
+    match /tenders/{tenderId} {
+      allow get: if isValidId(tenderId) && docTenantMatches() && (
+        isTenderInternalViewer() ||
+        (isTenderBidder() && resource.data.status != 'Draft')
+      );
+      allow list: if isPlatformStaff()
+        || (isTenderInternalViewer() && resource.data.tenantId == myTenantId())
+        || (isTenderBidder() && resource.data.tenantId == myTenantId() && resource.data.status in ['Open for Bids', 'Closed', 'Under Evaluation', 'Pending Award Approval', 'Awarded']);
+      allow create: if isValidId(tenderId) && isTenderManager() && incomingTenantMatches() && isValidTender(incoming()) && incoming().createdByUid == request.auth.uid;
+      allow update: if isValidId(tenderId) && docTenantMatches() && incomingTenantMatches() && isValidTender(incoming()) && incoming().createdByUid == existing().createdByUid && (
+        isAdmin() ||
+        (isTenderAwardApprover() && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'awardedBidId', 'awardedContractorName', 'awardedValue',
+          'awardReference', 'awardedAt', 'awardedByUid', 'awardedByName',
+          'awardedProjectId', 'decisionNote', 'updatedAt'
+        ])) ||
+        (isTenderManager() && existing().status != 'Awarded' && incoming().status != 'Awarded') ||
+        (isTenderManager() && existing().status == 'Awarded' && incoming().status == 'Awarded' && incoming().diff(existing()).affectedKeys().hasOnly(['awardedProjectId', 'updatedAt']))
+      );
+      allow delete: if isValidId(tenderId) && isAdmin() && docTenantMatches();
+    }
+
+    // Sealed Tender Bids (Subcontractors strictly see & edit ONLY their own bid)
+    match /bids/{bidId} {
+      allow get: if isValidId(bidId) && docTenantMatches() && (
+        isTenderInternalViewer() ||
+        (isTenderBidder() && resource.data.bidderUid == request.auth.uid)
+      );
+      allow list: if isPlatformStaff()
+        || (isTenderInternalViewer() && resource.data.tenantId == myTenantId())
+        || (isTenderBidder() && resource.data.tenantId == myTenantId() && resource.data.bidderUid == request.auth.uid);
+      allow create: if isValidId(bidId) && incomingTenantMatches() && isValidTenderBid(incoming()) && incoming().submittedByUid == request.auth.uid && (
+        (isTenderManager() && incoming().isLoggedInternally == true) ||
+        (isTenderBidder()
+          && incoming().isLoggedInternally == false
+          && incoming().bidderUid == request.auth.uid
+          && incoming().status == 'Submitted'
+          && !('technicalScore' in incoming())
+          && !('financialScore' in incoming())
+          && exists(/databases/$(database)/documents/tenders/$(incoming().tenderId))
+          && get(/databases/$(database)/documents/tenders/$(incoming().tenderId)).data.status == 'Open for Bids')
+      );
+      allow update: if isValidId(bidId) && docTenantMatches() && incomingTenantMatches() && isValidTenderBid(incoming())
+        && incoming().tenderId == existing().tenderId
+        && incoming().bidderUid == existing().bidderUid
+        && (
+          isAdmin() ||
+          (isTenderAwardApprover() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && incoming().status in ['Awarded', 'Not Selected', 'Recommended']) ||
+          (isTenderTechEvaluator() && incoming().diff(existing()).affectedKeys().hasOnly(['technicalScore', 'technicalRemarks', 'technicalEvaluatedBy', 'status', 'updatedAt'])) ||
+          (isTenderFinEvaluator() && incoming().diff(existing()).affectedKeys().hasOnly(['financialScore', 'financialRemarks', 'financialEvaluatedBy', 'status', 'updatedAt'])) ||
+          (isTenderManager() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (isTenderBidder()
+            && existing().bidderUid == request.auth.uid
+            && existing().status == 'Submitted'
+            && !('technicalScore' in existing())
+            && !('financialScore' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bidAmount', 'deliveryMonths', 'proposalSummary', 'technicalProposalRef', 'complianceDeclared', 'updatedAt']))
+        );
+      allow delete: if isValidId(bidId) && isAdmin() && docTenantMatches();
     }
 
     // Project Documents (tenant-isolated)

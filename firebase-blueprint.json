@@ -22,7 +22,8 @@
             "Subcontractor",
             "External Auditor",
             "QA/QC Inspector",
-            "Document Controller"
+            "Document Controller",
+            "Procurement Officer"
           ]
         },
         "organisation": { "type": "string", "maxLength": 160 },
@@ -338,7 +339,8 @@
             "Subcontractor",
             "External Auditor",
             "QA/QC Inspector",
-            "Document Controller"
+            "Document Controller",
+            "Procurement Officer"
           ]
         },
         "durationMinutes": { "type": "number" },
@@ -403,6 +405,79 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "action", "sessionId", "targetUid", "targetEmail", "actorUid", "actorName", "actorRole", "details", "createdAt"]
+    },
+    "Tender": {
+      "title": "Tender",
+      "description": "Procurement tender / RFP package leading to bid evaluation and contract award",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "referenceCode": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9\\-_\\/]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "clientMda": { "type": "string", "maxLength": 160 },
+        "projectType": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "lga": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "estimatedValue": { "type": "number" },
+        "closingDate": { "type": "string", "maxLength": 32 },
+        "technicalWeight": { "type": "number" },
+        "financialWeight": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Open for Bids", "Closed", "Under Evaluation", "Pending Award Approval", "Awarded", "Cancelled"]
+        },
+        "visibility": { "type": "string", "enum": ["Open", "Invited"] },
+        "invitedBidderEmails": { "type": "array" },
+        "recommendedBidId": { "type": "string", "maxLength": 128 },
+        "awardedBidId": { "type": "string", "maxLength": 128 },
+        "awardedContractorName": { "type": "string", "maxLength": 160 },
+        "awardedValue": { "type": "number" },
+        "awardReference": { "type": "string", "maxLength": 80 },
+        "awardedAt": { "type": "string", "format": "date-time" },
+        "awardedByUid": { "type": "string", "maxLength": 128 },
+        "awardedByName": { "type": "string", "maxLength": 160 },
+        "awardedProjectId": { "type": "string", "maxLength": 128 },
+        "decisionNote": { "type": "string", "maxLength": 1000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referenceCode", "title", "clientMda", "estimatedValue", "closingDate", "technicalWeight", "financialWeight", "status", "visibility", "createdByUid"]
+    },
+    "TenderBid": {
+      "title": "TenderBid",
+      "description": "Contractor bid submission against a tender with sealed privacy and weighted evaluation scores",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "tenderId": { "type": "string", "maxLength": 128 },
+        "bidderName": { "type": "string", "maxLength": 160 },
+        "bidderEmail": { "type": "string", "maxLength": 200 },
+        "bidderUid": { "type": "string", "maxLength": 128 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "isLoggedInternally": { "type": "boolean" },
+        "bidAmount": { "type": "number" },
+        "deliveryMonths": { "type": "number" },
+        "proposalSummary": { "type": "string", "maxLength": 2000 },
+        "technicalProposalRef": { "type": "string", "maxLength": 120 },
+        "complianceDeclared": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["Submitted", "Under Review", "Shortlisted", "Recommended", "Awarded", "Not Selected", "Disqualified"]
+        },
+        "technicalScore": { "type": "number" },
+        "technicalRemarks": { "type": "string", "maxLength": 1000 },
+        "technicalEvaluatedBy": { "type": "string", "maxLength": 160 },
+        "financialScore": { "type": "number" },
+        "financialRemarks": { "type": "string", "maxLength": 1000 },
+        "financialEvaluatedBy": { "type": "string", "maxLength": 160 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenderId", "bidderName", "bidderEmail", "bidderUid", "submittedByUid", "isLoggedInternally", "bidAmount", "deliveryMonths", "complianceDeclared", "status", "submittedAt"]
     }
   },
   "firestore": {
@@ -418,6 +493,8 @@
     "/issues/{issueId}": { "schema": { "$ref": "#/entities/Issue" }, "description": "Site issues and corrective actions" },
     "/inspections/{inspectionId}": { "schema": { "$ref": "#/entities/Inspection" }, "description": "Quality and safety inspections" },
     "/instructions/{instructionId}": { "schema": { "$ref": "#/entities/Instruction" }, "description": "Consultant formal instructions" },
+    "/tenders/{tenderId}": { "schema": { "$ref": "#/entities/Tender" }, "description": "Procurement tenders and contract awards" },
+    "/bids/{bidId}": { "schema": { "$ref": "#/entities/TenderBid" }, "description": "Sealed contractor bid submissions and evaluation scores" },
     "/paymentCertificates/{certificateId}": { "schema": { "$ref": "#/entities/PaymentCertificate" }, "description": "Payment certificates" },
     "/variations/{variationId}": { "schema": { "$ref": "#/entities/Variation" }, "description": "Contract variations" },
     "/documents/{docId}": { "schema": { "$ref": "#/entities/ProjectDocument" }, "description": "Controlled project document index" },

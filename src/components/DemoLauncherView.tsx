@@ -84,6 +84,7 @@ const ROLE_HINTS: Record<UserRole, string> = {
   'External Auditor': 'Opens read-only across verified evidence, IPCs, variations, and audit exports.',
   'QA/QC Inspector': 'Opens on report verification, materials inspections, and photo QA checks.',
   'Document Controller': 'Opens on project records, instructions, drawings, and register exports.',
+  'Procurement Officer': 'Opens on tenders, sealed bids, evaluation matrices, and award workflows.',
   Administrator: 'Opens with full demo workspace view across roles, templates, and controls.',
 };
 

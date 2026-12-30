@@ -30,6 +30,11 @@ export interface SectorTerms {
   projectTypes: string[];
   stateLabelAll: string;
   lgaLabelAll: string;
+  tenderNavLabel: string;
+  tenderTitle: string;
+  tenderSubtitle: string;
+  tenderCodeLabel: string;
+  tenderApproverLabel: string;
 }
 
 export const GOVERNMENT_TERMS: SectorTerms = {
@@ -74,6 +79,12 @@ export const GOVERNMENT_TERMS: SectorTerms = {
   ],
   stateLabelAll: 'All States',
   lgaLabelAll: 'All LGAs',
+  tenderNavLabel: 'Tenders & Awards',
+  tenderTitle: 'Public Tenders & Contract Awards',
+  tenderSubtitle:
+    'BPP-aligned bidding packages, sealed-bid openings, weighted technical/financial evaluations, and Tenders Board awards.',
+  tenderCodeLabel: 'Tender / Lot Ref.',
+  tenderApproverLabel: 'Tenders Board / Executive',
 };
 
 export const PRIVATE_TERMS: SectorTerms = {
@@ -117,6 +128,12 @@ export const PRIVATE_TERMS: SectorTerms = {
   ],
   stateLabelAll: 'All Cities / Zones',
   lgaLabelAll: 'All Estates / Precincts',
+  tenderNavLabel: 'RFPs & Bid Awards',
+  tenderTitle: 'RFPs, Bidding & Contract Awards',
+  tenderSubtitle:
+    'Manage competitive bid packages, sealed proposals, commercial leveling, executive awards, and instant project handover.',
+  tenderCodeLabel: 'RFP / Package Ref.',
+  tenderApproverLabel: 'Executive / Approver',
 };
 
 export function getSectorTerms(sectorType: TenantSector): SectorTerms {

@@ -10,7 +10,8 @@ export type UserRole =
   | 'Subcontractor'
   | 'External Auditor'
   | 'QA/QC Inspector'
-  | 'Document Controller';
+  | 'Document Controller'
+  | 'Procurement Officer';
 
 export type AccountStatus = 'Active' | 'Suspended' | 'Pending';
 
@@ -130,6 +131,87 @@ export type VariationApprovalStatus =
   | 'Under Review'
   | 'Approved'
   | 'Rejected';
+
+export type TenderStatus =
+  | 'Draft'
+  | 'Open for Bids'
+  | 'Closed'
+  | 'Under Evaluation'
+  | 'Pending Award Approval'
+  | 'Awarded'
+  | 'Cancelled';
+
+export type TenderVisibility = 'Open' | 'Invited';
+
+export type BidStatus =
+  | 'Submitted'
+  | 'Under Review'
+  | 'Shortlisted'
+  | 'Recommended'
+  | 'Awarded'
+  | 'Not Selected'
+  | 'Disqualified';
+
+export interface Tender {
+  id: string;
+  tenantId?: string;
+  referenceCode: string;
+  title: string;
+  clientMda: string;
+  projectType: string;
+  state: string;
+  lga: string;
+  location: string;
+  description: string;
+  estimatedValue: number;
+  closingDate: string;
+  technicalWeight: number;
+  financialWeight: number;
+  status: TenderStatus;
+  visibility: TenderVisibility;
+  invitedBidderEmails?: string[];
+  recommendedBidId?: string;
+  awardedBidId?: string;
+  awardedContractorName?: string;
+  awardedValue?: number;
+  awardReference?: string;
+  awardedAt?: string;
+  awardedByUid?: string;
+  awardedByName?: string;
+  awardedProjectId?: string;
+  decisionNote?: string;
+  createdByUid: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt?: string;
+  isDemo?: boolean;
+}
+
+export interface TenderBid {
+  id: string;
+  tenantId?: string;
+  tenderId: string;
+  bidderName: string;
+  bidderEmail: string;
+  bidderUid: string;
+  submittedByUid: string;
+  isLoggedInternally: boolean;
+  bidAmount: number;
+  deliveryMonths: number;
+  proposalSummary: string;
+  technicalProposalRef?: string;
+  complianceDeclared: boolean;
+  status: BidStatus;
+  technicalScore?: number;
+  technicalRemarks?: string;
+  technicalEvaluatedBy?: string;
+  financialScore?: number;
+  financialRemarks?: string;
+  financialEvaluatedBy?: string;
+  submittedAt: string;
+  updatedAt?: string;
+  isDemo?: boolean;
+}
 
 export interface UserProfile {
   uid: string;
@@ -504,6 +586,7 @@ export type PageRoute =
   | 'map'
   | 'payments'
   | 'variations'
+  | 'tenders'
   | 'reports'
   | 'users'
   | 'settings'

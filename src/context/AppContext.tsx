@@ -46,6 +46,8 @@ import type {
   SystemSettings,
   TeamDirectoryEntry,
   Tenant,
+  Tender,
+  TenderBid,
   UserProfile,
   UserRole,
   Variation,
@@ -100,6 +102,7 @@ const VALID_DEMO_ROLES: UserRole[] = [
   'External Auditor',
   'QA/QC Inspector',
   'Document Controller',
+  'Procurement Officer',
 ];
 
 function sanitizeDemoMinutes(raw: number): number {
@@ -232,6 +235,8 @@ interface AppContextValue {
   instructions: ConsultantInstruction[];
   payments: PaymentCertificate[];
   variations: Variation[];
+  tenders: Tender[];
+  bids: TenderBid[];
   documents: ProjectDocument[];
   auditLogs: AuditLog[];
   teamDirectory: TeamDirectoryEntry[];
@@ -335,6 +340,21 @@ interface AppContextValue {
   updatePayment: (id: string, data: Partial<PaymentCertificate>) => Promise<void>;
   createVariation: (data: Omit<Variation, 'id'>) => Promise<string>;
   updateVariation: (id: string, data: Partial<Variation>) => Promise<void>;
+  createTender: (
+    data: Omit<Tender, 'id' | 'createdByUid' | 'createdByName' | 'createdAt' | 'updatedAt'>
+  ) => Promise<string>;
+  updateTender: (id: string, data: Partial<Tender>) => Promise<void>;
+  submitBid: (
+    data: Omit<TenderBid, 'id' | 'submittedByUid' | 'submittedAt' | 'updatedAt'>
+  ) => Promise<string>;
+  updateBid: (id: string, data: Partial<TenderBid>) => Promise<void>;
+  awardTenderAndCreateProject: (params: {
+    tenderId: string;
+    bidId: string;
+    awardReference: string;
+    decisionNote: string;
+    createProjectNow: boolean;
+  }) => Promise<string | null>;
   createDocument: (data: Omit<ProjectDocument, 'id'>) => Promise<string>;
   updateUserAdmin: (
     uid: string,
@@ -440,6 +460,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [allInstructions, setInstructions] = useState<ConsultantInstruction[]>([]);
   const [allPayments, setPayments] = useState<PaymentCertificate[]>([]);
   const [allVariations, setVariations] = useState<Variation[]>([]);
+  const [allTenders, setTenders] = useState<Tender[]>([]);
+  const [allBids, setBids] = useState<TenderBid[]>([]);
   const [allDocuments, setDocuments] = useState<ProjectDocument[]>([]);
   const [allAuditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [allTeamDirectory, setTeamDirectory] = useState<TeamDirectoryEntry[]>([]);
@@ -515,6 +537,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const instructions = useMemo(() => allInstructions.filter(inScope), [allInstructions, inScope]);
   const payments = useMemo(() => allPayments.filter(inScope), [allPayments, inScope]);
   const variations = useMemo(() => allVariations.filter(inScope), [allVariations, inScope]);
+  const tenders = useMemo(
+    () =>
+      allTenders.filter((t) => {
+        if (!inTenant(t, activeTenantId)) return false;
+        if (activeRole === 'Subcontractor' && t.status === 'Draft') return false;
+        return true;
+      }),
+    [allTenders, activeTenantId, activeRole]
+  );
+  const bids = useMemo(
+    () =>
+      allBids.filter((b) => {
+        if (!inTenant(b, activeTenantId)) return false;
+        if (activeRole === 'Subcontractor' && profile && b.bidderUid !== profile.uid) {
+          return false;
+        }
+        return true;
+      }),
+    [allBids, activeTenantId, activeRole, profile]
+  );
   const documents = useMemo(() => allDocuments.filter(inScope), [allDocuments, inScope]);
   const auditLogs = useMemo(() => allAuditLogs.filter((x) => inTenant(x, activeTenantId)), [allAuditLogs, activeTenantId]);
   const teamDirectory = useMemo(() => allTeamDirectory.filter((x) => inTenant(x, activeTenantId)), [allTeamDirectory, activeTenantId]);
@@ -1066,6 +1108,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? query(collection(db, colName), limit(maxRows))
           : query(collection(db, colName), where('tenantId', '==', scopeTenant), limit(maxRows));
 
+      const canReadTenders = isPlatformAccount || roleHasPermission(profile.role, 'tenders.view');
+      const isBidderOnly = !isPlatformAccount && profile.role === 'Subcontractor';
+
       const [
         tenantSnap,
         projSnap,
@@ -1079,6 +1124,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         instSnap,
         paySnap,
         varSnap,
+        tenderSnap,
+        bidSnap,
         docSnap,
         logSnap,
         dirSnap,
@@ -1096,6 +1143,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         getDocs(scopedQ('instructions', 200)),
         canReadFinance ? getDocs(scopedQ('paymentCertificates', 200)) : Promise.resolve(null),
         canReadFinance ? getDocs(scopedQ('variations', 200)) : Promise.resolve(null),
+        canReadTenders
+          ? getDocs(
+              isBidderOnly
+                ? query(
+                    collection(db, 'tenders'),
+                    where('tenantId', '==', scopeTenant),
+                    where('status', 'in', [
+                      'Open for Bids',
+                      'Closed',
+                      'Under Evaluation',
+                      'Pending Award Approval',
+                      'Awarded',
+                    ]),
+                    limit(150)
+                  )
+                : scopedQ('tenders', 150)
+            ).catch(() => null)
+          : Promise.resolve(null),
+        canReadTenders
+          ? getDocs(
+              isBidderOnly
+                ? query(
+                    collection(db, 'bids'),
+                    where('tenantId', '==', scopeTenant),
+                    where('bidderUid', '==', firebaseUser.uid),
+                    limit(100)
+                  )
+                : scopedQ('bids', 300)
+            ).catch(() => null)
+          : Promise.resolve(null),
         getDocs(scopedQ('documents', 200)),
         getDocs(scopedQ('auditLogs', 200)),
         getDocs(scopedQ('teamDirectory', 150)),
@@ -1121,6 +1198,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setInstructions(instSnap.docs.map((d) => ({ ...(d.data() as Omit<ConsultantInstruction, 'id'>), id: d.id })));
       setPayments(paySnap ? paySnap.docs.map((d) => ({ ...(d.data() as Omit<PaymentCertificate, 'id'>), id: d.id })) : []);
       setVariations(varSnap ? varSnap.docs.map((d) => ({ ...(d.data() as Omit<Variation, 'id'>), id: d.id })) : []);
+      setTenders(
+        tenderSnap
+          ? tenderSnap.docs
+              .map((d) => ({ ...(d.data() as Omit<Tender, 'id'>), id: d.id }))
+              .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          : []
+      );
+      setBids(
+        bidSnap
+          ? bidSnap.docs
+              .map((d) => ({ ...(d.data() as Omit<TenderBid, 'id'>), id: d.id }))
+              .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''))
+          : []
+      );
       setDocuments(docSnap.docs.map((d) => ({ ...(d.data() as Omit<ProjectDocument, 'id'>), id: d.id })));
       setAuditLogs(
         logSnap.docs
@@ -1558,6 +1649,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setInstructions([]);
     setPayments([]);
     setVariations([]);
+    setTenders([]);
+    setBids([]);
     setDocuments([]);
     setAuditLogs([]);
     setTeamDirectory([]);
@@ -1580,6 +1673,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setInstructions(bundle.instructions);
       setPayments(bundle.paymentCertificates);
       setVariations(bundle.variations);
+      setTenders(bundle.tenders);
+      setBids(bundle.bids);
       setDocuments(bundle.documents);
       setTeamDirectory(bundle.teamDirectory);
       setAuditLogs(bundle.auditLogs);
@@ -2095,6 +2190,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setInstructions(bundle.instructions);
       setPayments(bundle.paymentCertificates);
       setVariations(bundle.variations);
+      setTenders(bundle.tenders);
+      setBids(bundle.bids);
       setDocuments(bundle.documents);
       setAuditLogs(bundle.auditLogs);
       notify('success', 'Demonstration portfolios synced to Laragon MySQL.');
@@ -2115,6 +2212,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       for (const is of bundle.issues) batch.set(doc(db, 'issues', is.id), is);
       for (const ins of bundle.inspections) batch.set(doc(db, 'inspections', ins.id), ins);
       for (const ci of bundle.instructions) batch.set(doc(db, 'instructions', ci.id), ci);
+      for (const tnd of bundle.tenders) batch.set(doc(db, 'tenders', tnd.id), tnd);
+      for (const bd of bundle.bids) batch.set(doc(db, 'bids', bd.id), bd);
       for (const pc of bundle.paymentCertificates) batch.set(doc(db, 'paymentCertificates', pc.id), pc);
       for (const v of bundle.variations) batch.set(doc(db, 'variations', v.id), v);
       for (const dc of bundle.documents) batch.set(doc(db, 'documents', dc.id), dc);
@@ -2983,6 +3082,263 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [allVariations, authProvider, activeTenantId, addAuditLog, notify]
   );
 
+  const createTender = useCallback(
+    async (
+      data: Omit<Tender, 'id' | 'createdByUid' | 'createdByName' | 'createdAt' | 'updatedAt'>
+    ) => {
+      if (!profile) return '';
+      const id = makeId('tnd');
+      const nowIso = new Date().toISOString();
+      const record: Tender = {
+        ...data,
+        id,
+        tenantId: activeTenantId,
+        referenceCode: data.referenceCode.trim().replace(/[^A-Za-z0-9\-_/]/g, '-').toUpperCase(),
+        createdByUid: profile.uid,
+        createdByName: profile.name,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'tenders', id), record);
+        }
+        setTenders((prev) => [record, ...prev]);
+        await addAuditLog('Created Tender', 'Tender', id, '', `${record.referenceCode} (${record.status})`);
+        notify('success', `Tender ${record.referenceCode} created.`);
+        return id;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `tenders/${id}`);
+      }
+    },
+    [profile, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const updateTender = useCallback(
+    async (id: string, data: Partial<Tender>) => {
+      const prev = allTenders.find((t) => t.id === id);
+      if (!prev) return;
+      const nowIso = new Date().toISOString();
+      const merged: Tender = {
+        ...prev,
+        ...data,
+        id,
+        createdByUid: prev.createdByUid,
+        tenantId: prev.tenantId || activeTenantId,
+        updatedAt: nowIso,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await updateDoc(doc(db, 'tenders', id), { ...data, updatedAt: nowIso });
+        }
+        setTenders((list) => list.map((t) => (t.id === id ? merged : t)));
+        if (data.status && data.status !== prev.status) {
+          await addAuditLog('Updated Tender Status', 'Tender', id, prev.status, data.status);
+        } else {
+          await addAuditLog('Updated Tender', 'Tender', id, prev.referenceCode, merged.title);
+        }
+        notify('success', `Tender ${merged.referenceCode} updated.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenders/${id}`);
+      }
+    },
+    [allTenders, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const submitBid = useCallback(
+    async (data: Omit<TenderBid, 'id' | 'submittedByUid' | 'submittedAt' | 'updatedAt'>) => {
+      if (!profile) return '';
+      const id = makeId('bid');
+      const nowIso = new Date().toISOString();
+      const record: TenderBid = {
+        ...data,
+        id,
+        tenantId: activeTenantId,
+        bidderUid: data.isLoggedInternally ? data.bidderUid || `vendor-${id}` : profile.uid,
+        submittedByUid: profile.uid,
+        status: 'Submitted',
+        submittedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'bids', id), record);
+        }
+        setBids((prev) => [record, ...prev]);
+        await addAuditLog(
+          data.isLoggedInternally ? 'Logged Offline Bid' : 'Submitted Bid',
+          'TenderBid',
+          id,
+          '',
+          `${record.bidderName} on ${record.tenderId}`
+        );
+        notify('success', `Bid from ${record.bidderName} recorded.`);
+        return id;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `bids/${id}`);
+      }
+    },
+    [profile, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const updateBid = useCallback(
+    async (id: string, data: Partial<TenderBid>) => {
+      const prev = allBids.find((b) => b.id === id);
+      if (!prev) return;
+      const nowIso = new Date().toISOString();
+      const merged: TenderBid = {
+        ...prev,
+        ...data,
+        id,
+        tenderId: prev.tenderId,
+        bidderUid: prev.bidderUid,
+        tenantId: prev.tenantId || activeTenantId,
+        updatedAt: nowIso,
+      };
+      try {
+        if (authProvider === 'firebase') {
+          await updateDoc(doc(db, 'bids', id), { ...data, updatedAt: nowIso });
+        }
+        setBids((list) => list.map((b) => (b.id === id ? merged : b)));
+        await addAuditLog('Evaluated / Updated Bid', 'TenderBid', id, prev.status, merged.status);
+        notify('success', `Bid from ${merged.bidderName} updated.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `bids/${id}`);
+      }
+    },
+    [allBids, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const awardTenderAndCreateProject = useCallback(
+    async (params: {
+      tenderId: string;
+      bidId: string;
+      awardReference: string;
+      decisionNote: string;
+      createProjectNow: boolean;
+    }): Promise<string | null> => {
+      if (!profile) return null;
+      const tender = allTenders.find((t) => t.id === params.tenderId);
+      const winningBid = allBids.find((b) => b.id === params.bidId);
+      if (!tender || !winningBid) return null;
+
+      const nowIso = new Date().toISOString();
+      let createdProjectId: string | null = tender.awardedProjectId || null;
+
+      if (params.createProjectNow && !createdProjectId) {
+        const startDate = nowIso.slice(0, 10);
+        const end = new Date();
+        end.setMonth(end.getMonth() + Math.max(1, winningBid.deliveryMonths || 12));
+        const plannedCompletionDate = end.toISOString().slice(0, 10);
+        const projId = makeId('proj');
+        const projectRecord: Project = {
+          id: projId,
+          tenantId: tender.tenantId || activeTenantId,
+          name: tender.title,
+          code: tender.referenceCode,
+          clientMda: tender.clientMda,
+          projectType: tender.projectType || 'Infrastructure',
+          contractValue: winningBid.bidAmount,
+          state: tender.state || 'FCT Abuja',
+          lga: tender.lga || 'Municipal',
+          location: tender.location || tender.state || 'Site TBD',
+          latitude: 9.082,
+          longitude: 8.6753,
+          startDate,
+          plannedCompletionDate,
+          status: 'Planning',
+          projectManagerId: profile.uid,
+          projectManagerName: winningBid.bidderName,
+          ownerId: profile.uid,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        try {
+          if (authProvider === 'firebase') {
+            await setDoc(doc(db, 'projects', projId), projectRecord);
+          }
+          setProjects((prev) => [projectRecord, ...prev]);
+          createdProjectId = projId;
+          await addAuditLog(
+            'Created Project from Award',
+            'Project',
+            projId,
+            tender.referenceCode,
+            `${projectRecord.name} (${winningBid.bidderName})`
+          );
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `projects/${projId}`);
+        }
+      }
+
+      const awardPatch: Partial<Tender> = {
+        status: 'Awarded',
+        awardedBidId: winningBid.id,
+        awardedContractorName: winningBid.bidderName,
+        awardedValue: winningBid.bidAmount,
+        awardReference: params.awardReference.trim() || `AWD-${tender.referenceCode}`,
+        awardedAt: nowIso,
+        awardedByUid: profile.uid,
+        awardedByName: profile.name,
+        decisionNote: params.decisionNote.trim(),
+        ...(createdProjectId ? { awardedProjectId: createdProjectId } : {}),
+        updatedAt: nowIso,
+      };
+
+      try {
+        if (authProvider === 'firebase') {
+          await updateDoc(doc(db, 'tenders', tender.id), awardPatch);
+        }
+        setTenders((list) => list.map((t) => (t.id === tender.id ? { ...t, ...awardPatch } : t)));
+
+        const tenderBids = allBids.filter((b) => b.tenderId === tender.id);
+        for (const b of tenderBids) {
+          const nextStatus: TenderBid['status'] =
+            b.id === winningBid.id
+              ? 'Awarded'
+              : b.status === 'Disqualified'
+              ? 'Disqualified'
+              : 'Not Selected';
+          if (b.status !== nextStatus) {
+            if (authProvider === 'firebase') {
+              await updateDoc(doc(db, 'bids', b.id), { status: nextStatus, updatedAt: nowIso });
+            }
+          }
+        }
+        setBids((list) =>
+          list.map((b) => {
+            if (b.tenderId !== tender.id) return b;
+            const nextStatus: TenderBid['status'] =
+              b.id === winningBid.id
+                ? 'Awarded'
+                : b.status === 'Disqualified'
+                ? 'Disqualified'
+                : 'Not Selected';
+            return { ...b, status: nextStatus, updatedAt: nowIso };
+          })
+        );
+
+        await addAuditLog(
+          'Awarded Contract',
+          'Tender',
+          tender.id,
+          tender.status,
+          `Awarded to ${winningBid.bidderName} (${awardPatch.awardReference})`
+        );
+        notify(
+          'success',
+          createdProjectId
+            ? `Contract awarded to ${winningBid.bidderName} and linked project created.`
+            : `Contract awarded to ${winningBid.bidderName}.`
+        );
+        return createdProjectId;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenders/${tender.id}`);
+      }
+    },
+    [profile, allTenders, allBids, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
   const createDocument = useCallback(
     async (data: Omit<ProjectDocument, 'id'>) => {
       const id = makeId('doc');
@@ -3450,6 +3806,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     instructions,
     payments,
     variations,
+    tenders,
+    bids,
     documents,
     auditLogs,
     teamDirectory,
@@ -3510,6 +3868,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updatePayment,
     createVariation,
     updateVariation,
+    createTender,
+    updateTender,
+    submitBid,
+    updateBid,
+    awardTenderAndCreateProject,
     createDocument,
     updateUserAdmin,
     updateUserPlatformRole,

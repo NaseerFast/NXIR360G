@@ -13,6 +13,7 @@ export const ALL_ROLES: readonly UserRole[] = [
   'External Auditor',
   'QA/QC Inspector',
   'Document Controller',
+  'Procurement Officer',
 ] as const;
 
 export const PLATFORM_ROLES: readonly PlatformRole[] = [
@@ -125,6 +126,12 @@ export type Permission =
   | 'instructions.issue'
   | 'finance.view'
   | 'finance.manage'
+  | 'tenders.view'
+  | 'tenders.manage'
+  | 'tenders.evaluate.technical'
+  | 'tenders.evaluate.financial'
+  | 'tenders.award'
+  | 'tenders.bid'
   | 'reports.view'
   | 'reports.export'
   | 'users.manage'
@@ -155,6 +162,11 @@ export const PERMISSION_LIST: readonly PermissionMeta[] = [
   { key: 'instructions.issue', label: 'Issue Instructions', group: 'Controls' },
   { key: 'finance.view', label: 'View IPCs & Variations', group: 'Commercial' },
   { key: 'finance.manage', label: 'Prepare / Approve IPCs & Variations', group: 'Commercial' },
+  { key: 'tenders.view', label: 'View Tenders & Awards', group: 'Commercial' },
+  { key: 'tenders.manage', label: 'Create / Open / Recommend Tenders', group: 'Commercial' },
+  { key: 'tenders.evaluate.technical', label: 'Score Technical Bids', group: 'Commercial' },
+  { key: 'tenders.evaluate.financial', label: 'Score Financial Bids', group: 'Commercial' },
+  { key: 'tenders.award', label: 'Approve Contract Awards', group: 'Commercial' },
   { key: 'reports.view', label: 'View Summary Reports', group: 'Commercial' },
   { key: 'reports.export', label: 'Export CSV Registers', group: 'Commercial' },
   { key: 'users.manage', label: 'Manage Users & Roles', group: 'Admin' },
@@ -182,6 +194,11 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'instructions.issue',
     'finance.view',
     'finance.manage',
+    'tenders.view',
+    'tenders.manage',
+    'tenders.evaluate.technical',
+    'tenders.evaluate.financial',
+    'tenders.award',
     'reports.view',
     'reports.export',
     'users.manage',
@@ -198,6 +215,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'inspections.view',
     'instructions.view',
     'finance.view',
+    'tenders.view',
+    'tenders.award',
     'reports.view',
     'reports.export',
   ],
@@ -219,6 +238,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'instructions.issue',
     'finance.view',
     'finance.manage',
+    'tenders.view',
+    'tenders.manage',
+    'tenders.evaluate.technical',
     'reports.view',
     'reports.export',
     'demo.seed',
@@ -250,6 +272,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'instructions.view',
     'instructions.issue',
     'finance.view',
+    'tenders.view',
+    'tenders.evaluate.technical',
     'reports.view',
     'reports.export',
   ],
@@ -261,6 +285,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'risks.view',
     'finance.view',
     'finance.manage',
+    'tenders.view',
+    'tenders.evaluate.financial',
     'reports.view',
     'reports.export',
   ],
@@ -274,6 +300,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'instructions.view',
     'finance.view',
     'finance.manage',
+    'tenders.view',
+    'tenders.evaluate.financial',
     'reports.view',
     'reports.export',
   ],
@@ -288,6 +316,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'inspections.view',
     'inspections.conduct',
     'instructions.view',
+    'tenders.view',
+    'tenders.evaluate.technical',
     'reports.view',
   ],
   Subcontractor: [
@@ -298,6 +328,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'risks.view',
     'inspections.view',
     'instructions.view',
+    'tenders.view',
+    'tenders.bid',
   ],
   'External Auditor': [
     'dashboard.view',
@@ -308,6 +340,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'inspections.view',
     'instructions.view',
     'finance.view',
+    'tenders.view',
     'reports.view',
     'reports.export',
   ],
@@ -324,6 +357,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'inspections.view',
     'inspections.conduct',
     'instructions.view',
+    'tenders.view',
+    'tenders.evaluate.technical',
     'reports.view',
   ],
   'Document Controller': [
@@ -334,6 +369,22 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'risks.view',
     'inspections.view',
     'instructions.view',
+    'tenders.view',
+    'reports.view',
+    'reports.export',
+  ],
+  'Procurement Officer': [
+    'dashboard.view',
+    'projects.view',
+    'map.view',
+    'evidence.view',
+    'risks.view',
+    'instructions.view',
+    'finance.view',
+    'tenders.view',
+    'tenders.manage',
+    'tenders.evaluate.technical',
+    'tenders.evaluate.financial',
     'reports.view',
     'reports.export',
   ],
@@ -453,8 +504,35 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
     label: 'Instructions',
     description: 'Formal consultant / architect directives.',
   },
+  tenders: {
+    roles: [
+      'Administrator',
+      'Executive',
+      'Project Manager',
+      'Procurement Officer',
+      'Consultant',
+      'Finance',
+      'Quantity Surveyor',
+      'HSE Officer',
+      'QA/QC Inspector',
+      'Document Controller',
+      'External Auditor',
+      'Subcontractor',
+    ],
+    requiredPermission: 'tenders.view',
+    label: 'Tenders & Awards',
+    description: 'Contract bidding, bid evaluation, award approvals, and handover to Projects.',
+  },
   payments: {
-    roles: ['Administrator', 'Executive', 'Project Manager', 'Finance', 'Quantity Surveyor', 'External Auditor'],
+    roles: [
+      'Administrator',
+      'Executive',
+      'Project Manager',
+      'Procurement Officer',
+      'Finance',
+      'Quantity Surveyor',
+      'External Auditor',
+    ],
     requiredPermission: 'finance.view',
     label: 'Payment Certificates',
     description: 'Interim payment certificates and milestone drawdowns.',
@@ -464,6 +542,7 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
       'Administrator',
       'Executive',
       'Project Manager',
+      'Procurement Officer',
       'Finance',
       'Consultant',
       'Quantity Surveyor',
@@ -478,6 +557,7 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
       'Administrator',
       'Executive',
       'Project Manager',
+      'Procurement Officer',
       'Consultant',
       'Finance',
       'Quantity Surveyor',
@@ -539,6 +619,8 @@ export function getDefaultRouteForRole(role: UserRole): PageRoute {
     case 'Finance':
     case 'Quantity Surveyor':
       return 'payments';
+    case 'Procurement Officer':
+      return 'tenders';
     default:
       return 'dashboard';
   }

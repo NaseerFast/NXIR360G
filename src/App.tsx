@@ -25,6 +25,7 @@ import {
   Info,
   Building2,
   ShieldCheck,
+  Gavel,
 } from 'lucide-react';
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AppProvider, useApp } from './context/AppContext';
@@ -59,6 +60,7 @@ import {
   UsersAdminView,
   VariationsView,
 } from './components/CommercialAndAdminViews';
+import { TendersAwardsView } from './components/TendersAwardsView';
 import { DEMO_BANNER_TEXT } from './data/demoSeedData';
 import { MasterAdminView } from './components/MasterAdminView';
 import { platformRoleHasPermission } from './config/permissions';
@@ -102,6 +104,7 @@ const NAV_GROUPS: {
   {
     title: 'Commercial & Admin',
     items: [
+      { route: 'tenders', label: 'Tenders & Awards', icon: Gavel },
       { route: 'payments', label: 'Payment Certificates', icon: Receipt },
       { route: 'variations', label: 'Variations', icon: GitBranch },
       { route: 'reports', label: 'Reports', icon: BarChart3 },
@@ -187,6 +190,12 @@ const ROLE_WORKSPACES: Record<
     groupOrder: ['Overview', 'Controls & Quality', 'Commercial & Admin', 'Field Reporting'],
     mobileRoutes: ['projects', 'reports', 'evidence', 'instructions'],
   },
+  'Procurement Officer': {
+    label: 'Procurement & Tenders',
+    description: 'Bidding, evaluations & awards',
+    groupOrder: ['Commercial & Admin', 'Overview', 'Controls & Quality', 'Field Reporting'],
+    mobileRoutes: ['tenders', 'projects', 'reports', 'payments'],
+  },
 };
 
 function WorkspaceShell() {
@@ -203,6 +212,7 @@ function WorkspaceShell() {
     isOnline,
     offlineQueue,
     fieldReports,
+    tenders,
     logout,
     toasts,
     dismissToast,
@@ -280,6 +290,8 @@ function WorkspaceShell() {
   const awaitingReviewCount = fieldReports.filter(
     (r) => r.submissionStatus === 'Submitted' || r.submissionStatus === 'Under review'
   ).length;
+  const pendingAwardCount = tenders.filter((t) => t.status === 'Pending Award Approval').length;
+  const openTendersCount = tenders.filter((t) => t.status === 'Open for Bids').length;
   const canSubmitFieldReport = hasPermission('fieldReport.submit');
 
   const roleWorkspace = ROLE_WORKSPACES[activeRole];
@@ -332,6 +344,8 @@ function WorkspaceShell() {
         return <PaymentCertificatesView />;
       case 'variations':
         return <VariationsView />;
+      case 'tenders':
+        return <TendersAwardsView />;
       case 'reports':
         return <ReportsView />;
       case 'users':
@@ -398,9 +412,19 @@ function WorkspaceShell() {
                   ? draftCount
                   : item.route === 'review-queue' && awaitingReviewCount > 0
                   ? awaitingReviewCount
+                  : item.route === 'tenders' &&
+                    (activeRole === 'Executive' || activeRole === 'Administrator') &&
+                    pendingAwardCount > 0
+                  ? pendingAwardCount
+                  : item.route === 'tenders' &&
+                    activeRole === 'Procurement Officer' &&
+                    openTendersCount > 0
+                  ? openTendersCount
                   : 0;
               const label =
-                item.route === 'payments'
+                item.route === 'tenders'
+                  ? terms.tenderNavLabel
+                  : item.route === 'payments'
                   ? terms.paymentShort === 'IPC'
                     ? 'Payment Certificates'
                     : 'Milestone Drawdowns'
@@ -649,6 +673,8 @@ function WorkspaceShell() {
                   ? { route: 'inspections', label: 'Quality', icon: ClipboardCheck }
                   : routeName === 'payments'
                   ? { route: 'payments', label: 'Payments', icon: Receipt }
+                  : routeName === 'tenders'
+                  ? { route: 'tenders', label: 'Tenders', icon: Gavel }
                   : routeName === 'variations'
                   ? { route: 'variations', label: 'Variations', icon: GitBranch }
                   : routeName === 'reports'

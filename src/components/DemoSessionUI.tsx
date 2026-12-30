@@ -35,6 +35,7 @@ export const DEMO_ROLE_OPTIONS: { role: UserRole; label: string }[] = [
   { role: 'External Auditor', label: 'External Auditor' },
   { role: 'QA/QC Inspector', label: 'QA/QC Inspector' },
   { role: 'Document Controller', label: 'Document Controller' },
+  { role: 'Procurement Officer', label: 'Procurement Officer' },
   { role: 'Administrator', label: 'Administrator' },
 ];
 
