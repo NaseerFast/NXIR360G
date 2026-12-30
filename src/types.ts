@@ -4,7 +4,13 @@ export type UserRole =
   | 'Project Manager'
   | 'Site Engineer'
   | 'Consultant'
-  | 'Finance';
+  | 'Finance'
+  | 'Quantity Surveyor'
+  | 'HSE Officer'
+  | 'Subcontractor'
+  | 'External Auditor'
+  | 'QA/QC Inspector'
+  | 'Document Controller';
 
 export type AccountStatus = 'Active' | 'Suspended' | 'Pending';
 
@@ -14,7 +20,8 @@ export type PlatformRole =
   | 'Platform Operations'
   | 'Platform Support'
   | 'Platform Billing'
-  | 'Platform Auditor';
+  | 'Platform Auditor'
+  | 'Sales / Demo Manager';
 
 export type OrganizationType =
   | 'Construction Company'

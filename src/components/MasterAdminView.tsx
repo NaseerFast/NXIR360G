@@ -110,8 +110,24 @@ export function MasterAdminView() {
   } = useApp();
   const { tenants, activeTenantId, setActiveTenantId } = useTenant();
 
-  const [tab, setTab] = useState<'orgs' | 'staff' | 'overview' | 'demo-access'>('orgs');
+  const canViewCrossTenant = platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch');
+  const canManageDemos = platformRoleHasPermission(activePlatformRole, 'platform.demo.manage');
+  const canCreateOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.create');
+  const canEditOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.edit');
+  const canDeleteOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.delete');
+  const canManageStaff = platformRoleHasPermission(activePlatformRole, 'platform.staff.manage');
+  const canSwitch = canViewCrossTenant;
+
+  const [tab, setTab] = useState<'orgs' | 'staff' | 'overview' | 'demo-access'>(
+    canViewCrossTenant ? 'orgs' : 'demo-access'
+  );
   const [pendingDemoRequests, setPendingDemoRequests] = useState(0);
+
+  useEffect(() => {
+    if (!canViewCrossTenant && tab !== 'demo-access') {
+      setTab('demo-access');
+    }
+  }, [canViewCrossTenant, tab]);
 
   useEffect(() => {
     if (authProvider !== 'firebase') {
@@ -125,12 +141,6 @@ export function MasterAdminView() {
   const [form, setForm] = useState<OrgFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [confirmDeleteTenant, setConfirmDeleteTenant] = useState<Tenant | null>(null);
-
-  const canCreateOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.create');
-  const canEditOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.edit');
-  const canDeleteOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.delete');
-  const canManageStaff = platformRoleHasPermission(activePlatformRole, 'platform.staff.manage');
-  const canSwitch = platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch');
 
   const tenantMetrics = useMemo(() => {
     return tenants.map((t) => {
@@ -272,81 +282,89 @@ export function MasterAdminView() {
         }
       />
 
-      {/* Platform KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <KpiCard
-          label="Client Organizations"
-          value={tenants.length}
-          subtext={`${tenants.filter((t) => (t.status || 'Active') === 'Active').length} active · ${tenants.filter((t) => t.status === 'Trial').length} trial`}
-        />
-        <KpiCard
-          label="Total Platform Users"
-          value={totalMembers}
-          subtext="Across all company & government teams"
-        />
-        <KpiCard
-          label="Active Projects Managed"
-          value={allProjects.length}
-          subtext="Strictly isolated per tenant workspace"
-        />
-        <KpiCard
-          label="Combined Contract Value"
-          value={formatNaira(totalContractValue, true)}
-          subtext="All active & completed tenant portfolios"
-        />
-      </div>
+      {/* Platform KPI Strip (hidden for Demo-only Sales role) */}
+      {canViewCrossTenant && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <KpiCard
+            label="Client Organizations"
+            value={tenants.length}
+            subtext={`${tenants.filter((t) => (t.status || 'Active') === 'Active').length} active · ${tenants.filter((t) => t.status === 'Trial').length} trial`}
+          />
+          <KpiCard
+            label="Total Platform Users"
+            value={totalMembers}
+            subtext="Across all company & government teams"
+          />
+          <KpiCard
+            label="Active Projects Managed"
+            value={allProjects.length}
+            subtext="Strictly isolated per tenant workspace"
+          />
+          <KpiCard
+            label="Combined Contract Value"
+            value={formatNaira(totalContractValue, true)}
+            subtext="All active & completed tenant portfolios"
+          />
+        </div>
+      )}
 
       {/* Section Tabs */}
       <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-full sm:w-fit overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => setTab('orgs')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-            tab === 'orgs' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Building2 className="w-3.5 h-3.5" />
-          Organizations ({tenants.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('staff')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-            tab === 'staff' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          Platform Staff & Sub-Roles
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('overview')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-            tab === 'overview' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          Cross-Tenant Overview
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('demo-access')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-            tab === 'demo-access' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Timer className="w-3.5 h-3.5" />
-          Demo Access
-          {pendingDemoRequests > 0 && (
-            <span className="font-mono text-[10px] font-bold bg-amber-600 text-white px-1.5 py-0.5 rounded">
-              {pendingDemoRequests}
-            </span>
-          )}
-        </button>
+        {canViewCrossTenant && (
+          <>
+            <button
+              type="button"
+              onClick={() => setTab('orgs')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                tab === 'orgs' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              Organizations ({tenants.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('staff')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                tab === 'staff' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Platform Staff & Sub-Roles
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('overview')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                tab === 'overview' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              Cross-Tenant Overview
+            </button>
+          </>
+        )}
+        {canManageDemos && (
+          <button
+            type="button"
+            onClick={() => setTab('demo-access')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+              tab === 'demo-access' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Timer className="w-3.5 h-3.5" />
+            Demo Access
+            {pendingDemoRequests > 0 && (
+              <span className="font-mono text-[10px] font-bold bg-amber-600 text-white px-1.5 py-0.5 rounded">
+                {pendingDemoRequests}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* Tab 1: Organizations Directory */}
-      {tab === 'orgs' && (
+      {tab === 'orgs' && canViewCrossTenant && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-sm">
@@ -478,7 +496,7 @@ export function MasterAdminView() {
       )}
 
       {/* Tab 2: Platform Staff & Sub-Roles under Master Admin */}
-      {tab === 'staff' && (
+      {tab === 'staff' && canViewCrossTenant && (
         <div className="space-y-5">
           <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
             {PLATFORM_ROLES.filter((r) => r !== 'None').map((role) => (
@@ -567,7 +585,7 @@ export function MasterAdminView() {
       )}
 
       {/* Tab 3: Cross-Tenant Overview & Recent Activity */}
-      {tab === 'overview' && (
+      {tab === 'overview' && canViewCrossTenant && (
         <div className="grid lg:grid-cols-12 gap-5 items-stretch">
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 flex flex-col">
             <h3 className="text-sm font-semibold text-slate-900">Portfolio Value by Organization (₦ Billions)</h3>
@@ -628,7 +646,7 @@ export function MasterAdminView() {
       )}
 
       {/* Tab 4: 60-Minute Demo Access Management */}
-      {tab === 'demo-access' && <DemoAccessManagementPanel />}
+      {tab === 'demo-access' && canManageDemos && <DemoAccessManagementPanel />}
 
       {/* Create / Edit Organization Modal */}
       <Modal

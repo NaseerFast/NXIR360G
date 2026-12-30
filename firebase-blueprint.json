@@ -10,7 +10,20 @@
         "email": { "type": "string", "maxLength": 200 },
         "role": {
           "type": "string",
-          "enum": ["Administrator", "Executive", "Project Manager", "Site Engineer", "Consultant", "Finance"]
+          "enum": [
+            "Administrator",
+            "Executive",
+            "Project Manager",
+            "Site Engineer",
+            "Consultant",
+            "Finance",
+            "Quantity Surveyor",
+            "HSE Officer",
+            "Subcontractor",
+            "External Auditor",
+            "QA/QC Inspector",
+            "Document Controller"
+          ]
         },
         "organisation": { "type": "string", "maxLength": 160 },
         "accountStatus": { "type": "string", "enum": ["Active", "Suspended", "Pending"] },
@@ -313,7 +326,20 @@
         "organisation": { "type": "string", "maxLength": 160 },
         "role": {
           "type": "string",
-          "enum": ["Administrator", "Executive", "Project Manager", "Site Engineer", "Consultant", "Finance"]
+          "enum": [
+            "Administrator",
+            "Executive",
+            "Project Manager",
+            "Site Engineer",
+            "Consultant",
+            "Finance",
+            "Quantity Surveyor",
+            "HSE Officer",
+            "Subcontractor",
+            "External Auditor",
+            "QA/QC Inspector",
+            "Document Controller"
+          ]
         },
         "durationMinutes": { "type": "number" },
         "totalGrantedMinutes": { "type": "number" },

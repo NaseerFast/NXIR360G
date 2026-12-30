@@ -7,6 +7,12 @@ export const ALL_ROLES: readonly UserRole[] = [
   'Site Engineer',
   'Consultant',
   'Finance',
+  'Quantity Surveyor',
+  'HSE Officer',
+  'Subcontractor',
+  'External Auditor',
+  'QA/QC Inspector',
+  'Document Controller',
 ] as const;
 
 export const PLATFORM_ROLES: readonly PlatformRole[] = [
@@ -15,6 +21,7 @@ export const PLATFORM_ROLES: readonly PlatformRole[] = [
   'Platform Support',
   'Platform Billing',
   'Platform Auditor',
+  'Sales / Demo Manager',
   'None',
 ] as const;
 
@@ -26,7 +33,8 @@ export type PlatformPermission =
   | 'platform.tenants.switch'
   | 'platform.staff.manage'
   | 'platform.billing.manage'
-  | 'platform.audit.view';
+  | 'platform.audit.view'
+  | 'platform.demo.manage';
 
 export const PLATFORM_ROLE_META: Record<
   PlatformRole,
@@ -34,7 +42,7 @@ export const PLATFORM_ROLE_META: Record<
 > = {
   'Master Admin': {
     label: 'Master Admin (Owner)',
-    scope: 'Full platform ownership: create/delete organizations, assign platform sub-roles, manage billing, and enter any tenant workspace.',
+    scope: 'Full platform ownership: create/delete organizations, assign platform sub-roles, manage billing, oversee demos, and enter any tenant workspace.',
     permissions: [
       'platform.console',
       'platform.tenants.create',
@@ -44,23 +52,25 @@ export const PLATFORM_ROLE_META: Record<
       'platform.staff.manage',
       'platform.billing.manage',
       'platform.audit.view',
+      'platform.demo.manage',
     ],
   },
   'Platform Operations': {
     label: 'Platform Operations',
-    scope: 'Onboard and edit organizations, monitor delivery across tenants, and step into workspaces for operational support.',
+    scope: 'Onboard and edit organizations, manage demo access, monitor delivery across tenants, and step into workspaces for operational support.',
     permissions: [
       'platform.console',
       'platform.tenants.create',
       'platform.tenants.edit',
       'platform.tenants.switch',
       'platform.audit.view',
+      'platform.demo.manage',
     ],
   },
   'Platform Support': {
     label: 'Platform Support',
-    scope: 'Inspect tenant directory and enter client workspaces to assist teams and troubleshoot field workflows.',
-    permissions: ['platform.console', 'platform.tenants.switch'],
+    scope: 'Inspect tenant directory, assist demo visitors, and enter client workspaces to troubleshoot field workflows.',
+    permissions: ['platform.console', 'platform.tenants.switch', 'platform.demo.manage'],
   },
   'Platform Billing': {
     label: 'Platform Billing',
@@ -71,6 +81,11 @@ export const PLATFORM_ROLE_META: Record<
     label: 'Platform Auditor',
     scope: 'Read-only cross-tenant audit logs, compliance review, and portfolio reporting oversight.',
     permissions: ['platform.console', 'platform.audit.view', 'platform.tenants.switch'],
+  },
+  'Sales / Demo Manager': {
+    label: 'Sales / Demo Manager',
+    scope: 'Manage 60-minute demo sessions, approve or reject extension requests, and review demo audit logs without accessing paying client organizations or billing.',
+    permissions: ['platform.console', 'platform.demo.manage'],
   },
   None: {
     label: 'Organization Member only',
@@ -139,7 +154,7 @@ export const PERMISSION_LIST: readonly PermissionMeta[] = [
   { key: 'instructions.view', label: 'View Instructions', group: 'Controls' },
   { key: 'instructions.issue', label: 'Issue Instructions', group: 'Controls' },
   { key: 'finance.view', label: 'View IPCs & Variations', group: 'Commercial' },
-  { key: 'finance.manage', label: 'Approve IPCs & Variations', group: 'Commercial' },
+  { key: 'finance.manage', label: 'Prepare / Approve IPCs & Variations', group: 'Commercial' },
   { key: 'reports.view', label: 'View Summary Reports', group: 'Commercial' },
   { key: 'reports.export', label: 'Export CSV Registers', group: 'Commercial' },
   { key: 'users.manage', label: 'Manage Users & Roles', group: 'Admin' },
@@ -249,6 +264,79 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'reports.view',
     'reports.export',
   ],
+  'Quantity Surveyor': [
+    'dashboard.view',
+    'projects.view',
+    'map.view',
+    'evidence.view',
+    'risks.view',
+    'inspections.view',
+    'instructions.view',
+    'finance.view',
+    'finance.manage',
+    'reports.view',
+    'reports.export',
+  ],
+  'HSE Officer': [
+    'dashboard.view',
+    'projects.view',
+    'map.view',
+    'fieldReport.submit',
+    'evidence.view',
+    'risks.view',
+    'risks.manage',
+    'inspections.view',
+    'inspections.conduct',
+    'instructions.view',
+    'reports.view',
+  ],
+  Subcontractor: [
+    'projects.view',
+    'map.view',
+    'fieldReport.submit',
+    'evidence.view',
+    'risks.view',
+    'inspections.view',
+    'instructions.view',
+  ],
+  'External Auditor': [
+    'dashboard.view',
+    'projects.view',
+    'map.view',
+    'evidence.view',
+    'risks.view',
+    'inspections.view',
+    'instructions.view',
+    'finance.view',
+    'reports.view',
+    'reports.export',
+  ],
+  'QA/QC Inspector': [
+    'dashboard.view',
+    'projects.view',
+    'map.view',
+    'reviewQueue.view',
+    'reviewQueue.act',
+    'evidence.view',
+    'evidence.verify',
+    'risks.view',
+    'risks.manage',
+    'inspections.view',
+    'inspections.conduct',
+    'instructions.view',
+    'reports.view',
+  ],
+  'Document Controller': [
+    'dashboard.view',
+    'projects.view',
+    'map.view',
+    'evidence.view',
+    'risks.view',
+    'inspections.view',
+    'instructions.view',
+    'reports.view',
+    'reports.export',
+  ],
 };
 
 export function roleHasPermission(role: UserRole, permission: Permission): boolean {
@@ -264,7 +352,7 @@ export interface RoutePolicy {
 
 export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
   dashboard: {
-    roles: ALL_ROLES,
+    roles: ALL_ROLES.filter((r) => r !== 'Subcontractor'),
     requiredPermission: 'dashboard.view',
     label: 'Executive Dashboard',
     description: 'Portfolio overview and key delivery indicators.',
@@ -294,25 +382,25 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
     description: 'Interactive project, site, and evidence map.',
   },
   'field-report': {
-    roles: ['Administrator', 'Project Manager', 'Site Engineer', 'Consultant'],
+    roles: ['Administrator', 'Project Manager', 'Site Engineer', 'Consultant', 'HSE Officer', 'Subcontractor'],
     requiredPermission: 'fieldReport.submit',
     label: 'Submit Field Report',
-    description: 'Capture daily site updates and GPS-tagged photos.',
+    description: 'Capture daily site updates, safety logs, and GPS-tagged photos.',
   },
   drafts: {
-    roles: ['Administrator', 'Project Manager', 'Site Engineer', 'Consultant'],
+    roles: ['Administrator', 'Project Manager', 'Site Engineer', 'Consultant', 'HSE Officer', 'Subcontractor'],
     requiredPermission: 'fieldReport.submit',
     label: 'My Draft Reports',
     description: 'Saved offline field report drafts.',
   },
   'pending-sync': {
-    roles: ['Administrator', 'Project Manager', 'Site Engineer', 'Consultant'],
+    roles: ['Administrator', 'Project Manager', 'Site Engineer', 'Consultant', 'HSE Officer', 'Subcontractor'],
     requiredPermission: 'fieldReport.submit',
     label: 'Pending Sync',
     description: 'Queued offline submissions waiting to upload.',
   },
   'review-queue': {
-    roles: ['Administrator', 'Project Manager', 'Consultant'],
+    roles: ['Administrator', 'Project Manager', 'Consultant', 'QA/QC Inspector'],
     requiredPermission: 'reviewQueue.view',
     label: 'Report Review Queue',
     description: 'Verify or request clarification on submitted field reports.',
@@ -327,34 +415,77 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
     roles: ALL_ROLES,
     requiredPermission: 'risks.view',
     label: 'Risks & Issues',
-    description: 'Project risk register and issue tracking.',
+    description: 'Project risk register, safety hazards, and issue tracking.',
   },
   inspections: {
-    roles: ['Administrator', 'Executive', 'Project Manager', 'Site Engineer', 'Consultant'],
+    roles: [
+      'Administrator',
+      'Executive',
+      'Project Manager',
+      'Site Engineer',
+      'Consultant',
+      'Quantity Surveyor',
+      'HSE Officer',
+      'Subcontractor',
+      'External Auditor',
+      'QA/QC Inspector',
+      'Document Controller',
+    ],
     requiredPermission: 'inspections.view',
     label: 'Inspections',
-    description: 'Quality inspections and QA/QC sign-offs.',
+    description: 'Quality, materials, and HSE inspections with sign-offs.',
   },
   instructions: {
-    roles: ['Administrator', 'Executive', 'Project Manager', 'Site Engineer', 'Consultant'],
+    roles: [
+      'Administrator',
+      'Executive',
+      'Project Manager',
+      'Site Engineer',
+      'Consultant',
+      'Quantity Surveyor',
+      'HSE Officer',
+      'Subcontractor',
+      'External Auditor',
+      'QA/QC Inspector',
+      'Document Controller',
+    ],
     requiredPermission: 'instructions.view',
     label: 'Instructions',
     description: 'Formal consultant / architect directives.',
   },
   payments: {
-    roles: ['Administrator', 'Executive', 'Project Manager', 'Finance'],
+    roles: ['Administrator', 'Executive', 'Project Manager', 'Finance', 'Quantity Surveyor', 'External Auditor'],
     requiredPermission: 'finance.view',
     label: 'Payment Certificates',
     description: 'Interim payment certificates and milestone drawdowns.',
   },
   variations: {
-    roles: ['Administrator', 'Executive', 'Project Manager', 'Finance', 'Consultant'],
+    roles: [
+      'Administrator',
+      'Executive',
+      'Project Manager',
+      'Finance',
+      'Consultant',
+      'Quantity Surveyor',
+      'External Auditor',
+    ],
     requiredPermission: 'finance.view',
     label: 'Variations',
     description: 'Contract variations and change orders.',
   },
   reports: {
-    roles: ['Administrator', 'Executive', 'Project Manager', 'Consultant', 'Finance'],
+    roles: [
+      'Administrator',
+      'Executive',
+      'Project Manager',
+      'Consultant',
+      'Finance',
+      'Quantity Surveyor',
+      'HSE Officer',
+      'External Auditor',
+      'QA/QC Inspector',
+      'Document Controller',
+    ],
     requiredPermission: 'reports.view',
     label: 'Reports & Exports',
     description: 'Printable briefings and CSV register exports.',
@@ -374,7 +505,7 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
   'master-admin': {
     roles: ['Administrator'],
     label: 'Master Admin Console',
-    description: 'Manage all client organizations, SaaS plans, quotas, and platform staff sub-roles.',
+    description: 'Manage client organizations, SaaS plans, demo access, and platform staff sub-roles.',
   },
 };
 
@@ -388,12 +519,29 @@ export function canAccessRoute(
   }
   const policy = ROUTE_ACCESS[route];
   if (!policy) return false;
-  return policy.roles.includes(role) || isPlatformStaffRole(platformRole);
+  return (
+    policy.roles.includes(role) ||
+    platformRoleHasPermission(platformRole, 'platform.tenants.switch')
+  );
 }
 
 export function getDefaultRouteForRole(role: UserRole): PageRoute {
-  if (role === 'Site Engineer') return 'projects';
-  return 'dashboard';
+  switch (role) {
+    case 'Site Engineer':
+    case 'Subcontractor':
+    case 'Document Controller':
+      return 'projects';
+    case 'Consultant':
+    case 'QA/QC Inspector':
+      return 'review-queue';
+    case 'HSE Officer':
+      return 'inspections';
+    case 'Finance':
+    case 'Quantity Surveyor':
+      return 'payments';
+    default:
+      return 'dashboard';
+  }
 }
 
 export const SESSION_TIMEOUT_OPTIONS = [

@@ -171,7 +171,8 @@ function isAdminToken(user: VerifiedFirebaseToken): boolean {
   if (
     user.platformRole === 'Master Admin' ||
     user.platformRole === 'Platform Operations' ||
-    user.platformRole === 'Platform Support'
+    user.platformRole === 'Platform Support' ||
+    user.platformRole === 'Sales / Demo Manager'
   ) {
     return true;
   }

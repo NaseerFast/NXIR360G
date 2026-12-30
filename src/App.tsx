@@ -61,6 +61,7 @@ import {
 } from './components/CommercialAndAdminViews';
 import { DEMO_BANNER_TEXT } from './data/demoSeedData';
 import { MasterAdminView } from './components/MasterAdminView';
+import { platformRoleHasPermission } from './config/permissions';
 
 const NAV_GROUPS: {
   title: string;
@@ -150,6 +151,42 @@ const ROLE_WORKSPACES: Record<
     groupOrder: ['Commercial & Admin', 'Overview', 'Field Reporting'],
     mobileRoutes: ['payments', 'variations', 'reports', 'dashboard'],
   },
+  'Quantity Surveyor': {
+    label: 'Cost & Valuation',
+    description: 'IPCs, variations & BOQ',
+    groupOrder: ['Commercial & Admin', 'Overview', 'Controls & Quality', 'Field Reporting'],
+    mobileRoutes: ['payments', 'variations', 'projects', 'reports'],
+  },
+  'HSE Officer': {
+    label: 'Health & Safety',
+    description: 'Safety inspections & hazards',
+    groupOrder: ['Controls & Quality', 'Field Reporting', 'Overview', 'Commercial & Admin'],
+    mobileRoutes: ['inspections', 'risks-issues', 'field-report', 'projects'],
+  },
+  Subcontractor: {
+    label: 'Work Package',
+    description: 'Assigned sites & reporting',
+    groupOrder: ['Field Reporting', 'Overview', 'Controls & Quality'],
+    mobileRoutes: ['projects', 'field-report', 'drafts', 'evidence'],
+  },
+  'External Auditor': {
+    label: 'Oversight Audit',
+    description: 'Read-only compliance review',
+    groupOrder: ['Overview', 'Commercial & Admin', 'Controls & Quality', 'Field Reporting'],
+    mobileRoutes: ['dashboard', 'reports', 'payments', 'evidence'],
+  },
+  'QA/QC Inspector': {
+    label: 'Quality Assurance',
+    description: 'Materials tests & verification',
+    groupOrder: ['Controls & Quality', 'Field Reporting', 'Overview', 'Commercial & Admin'],
+    mobileRoutes: ['review-queue', 'inspections', 'evidence', 'projects'],
+  },
+  'Document Controller': {
+    label: 'Document Control',
+    description: 'Drawings, records & exports',
+    groupOrder: ['Overview', 'Controls & Quality', 'Commercial & Admin', 'Field Reporting'],
+    mobileRoutes: ['projects', 'reports', 'evidence', 'instructions'],
+  },
 };
 
 function WorkspaceShell() {
@@ -203,7 +240,8 @@ function WorkspaceShell() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [demoTourOpen, setDemoTourOpen] = useState(true);
 
-  const canSwitchTenant = isPlatformUser || isDemoSession;
+  const canSwitchTenant =
+    platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch') || isDemoSession;
 
   if (!authReady) {
     return (

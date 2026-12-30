@@ -78,6 +78,12 @@ const ROLE_HINTS: Record<UserRole, string> = {
   'Site Engineer': 'Opens on mobile-ready field reporting and offline photo capture.',
   Consultant: 'Opens on the consultant review queue and evidence verification tools.',
   Finance: 'Opens on payment certificates (IPCs), variations, and exposure tracking.',
+  'Quantity Surveyor': 'Opens on IPC valuations, variation pricing, and physical-vs-cost checks.',
+  'HSE Officer': 'Opens on safety inspections, hazard logs, and field safety observations.',
+  Subcontractor: 'Opens scoped to assigned work packages for daily site logs and photo proof.',
+  'External Auditor': 'Opens read-only across verified evidence, IPCs, variations, and audit exports.',
+  'QA/QC Inspector': 'Opens on report verification, materials inspections, and photo QA checks.',
+  'Document Controller': 'Opens on project records, instructions, drawings, and register exports.',
   Administrator: 'Opens with full demo workspace view across roles, templates, and controls.',
 };
 

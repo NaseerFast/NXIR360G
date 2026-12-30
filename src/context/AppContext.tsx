@@ -77,6 +77,7 @@ import {
 import { makeId } from '../utils/imageUtils';
 import {
   canAccessRoute,
+  getDefaultRouteForRole,
   isPlatformStaffRole,
   platformRoleHasPermission,
   roleHasPermission,
@@ -93,6 +94,12 @@ const VALID_DEMO_ROLES: UserRole[] = [
   'Site Engineer',
   'Consultant',
   'Finance',
+  'Quantity Surveyor',
+  'HSE Officer',
+  'Subcontractor',
+  'External Auditor',
+  'QA/QC Inspector',
+  'Document Controller',
 ];
 
 function sanitizeDemoMinutes(raw: number): number {
@@ -451,23 +458,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const activeRole: UserRole = profile?.role || 'Site Engineer';
 
   // Scoped user admin list: platform staff see all orgs, tenant admins see only their own org
+  const canCrossTenant = platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch');
+
   const usersAdminList = useMemo(
     () =>
-      isPlatformUser
+      canCrossTenant
         ? allUsersAdminList
         : allUsersAdminList.filter((u) => (u.tenantId || GOV_TENANT_ID) === activeTenantId),
-    [isPlatformUser, allUsersAdminList, activeTenantId]
+    [canCrossTenant, allUsersAdminList, activeTenantId]
   );
 
   const isProjectScoped = useMemo(
     () =>
       Boolean(
-        settings.enforceProjectAssignment &&
-          profile &&
+        profile &&
           profile.role !== 'Administrator' &&
           activeRole !== 'Executive' &&
+          activeRole !== 'External Auditor' &&
           profile.assignedProjectIds &&
-          profile.assignedProjectIds.length > 0
+          profile.assignedProjectIds.length > 0 &&
+          (settings.enforceProjectAssignment || activeRole === 'Subcontractor')
       ),
     [settings.enforceProjectAssignment, profile, activeRole]
   );
@@ -905,7 +915,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const isTenantAdmin = profile.role === 'Administrator';
       const isPlatformAccount =
         profile.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL ||
-        isPlatformStaffRole(profile.platformRole);
+        platformRoleHasPermission(profile.platformRole, 'platform.tenants.switch');
       const canReadFinance =
         isPlatformAccount || roleHasPermission(profile.role, 'finance.view');
       const scopeTenant = profile.tenantId || GOV_TENANT_ID;
@@ -1154,7 +1164,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const hasPermission = useCallback(
     (permission: Permission) => {
       if (permission === 'tenants.switch') {
-        return isPlatformUser;
+        return platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch');
       }
       if (permission === 'users.manage' || permission === 'settings.manage') {
         return (
@@ -1164,7 +1174,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return roleHasPermission(activeRole, permission);
     },
-    [activeRole, activePlatformRole, isPlatformUser, profile?.role]
+    [activeRole, activePlatformRole, profile?.role]
   );
 
   const canAccess = useCallback(
@@ -1176,7 +1186,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const canManageProjects = hasPermission('projects.manage');
   const canReviewReports = hasPermission('reviewQueue.act');
   const canManageFinance = hasPermission('finance.manage');
-  const isReadOnlyExecutive = activeRole === 'Executive';
+  const isReadOnlyExecutive = activeRole === 'Executive' || activeRole === 'External Auditor';
 
   const projectMetricsMap = useMemo(() => {
     const map: Record<string, ProjectMetrics> = {};
@@ -1616,14 +1626,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setProfile(buildDemoProfile(cleanRole, GOV_TENANT_ID, firebaseUser, 'ADMIN-PREVIEW'));
         setAuthProvider('demo');
         hydrateDemoBundle(cleanRole);
-        const defaultRoute: PageRoute =
-          cleanRole === 'Site Engineer'
-            ? 'projects'
-            : cleanRole === 'Consultant'
-            ? 'review-queue'
-            : cleanRole === 'Finance'
-            ? 'payments'
-            : 'dashboard';
+        const defaultRoute: PageRoute = getDefaultRouteForRole(cleanRole);
         setRoute(defaultRoute);
         setSelectedProjectId(null);
         setSelectedSiteId(null);
@@ -1665,15 +1668,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         void updateDemoSessionRole(current, cleanRole);
       }
       if (!canAccessRoute(cleanRole, route, 'None')) {
-        const fallback: PageRoute =
-          cleanRole === 'Site Engineer'
-            ? 'projects'
-            : cleanRole === 'Consultant'
-            ? 'review-queue'
-            : cleanRole === 'Finance'
-            ? 'payments'
-            : 'dashboard';
-        setRoute(fallback);
+        setRoute(getDefaultRouteForRole(cleanRole));
       }
       notify('info', `Switched demo perspective to ${cleanRole}. Your countdown remains unchanged.`);
     },

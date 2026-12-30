@@ -100,7 +100,10 @@ service cloud.firestore {
     }
 
     function isDemoAdmin() {
-      return isMasterAdmin() || isAdmin() || isPlatformOpsOrMaster() || (isVerified() && myPlatformRole() == 'Platform Support');
+      return isMasterAdmin()
+        || isAdmin()
+        || isPlatformOpsOrMaster()
+        || (isVerified() && myPlatformRole() in ['Platform Support', 'Sales / Demo Manager']);
     }
 
     function isManagerOrAdmin() {
@@ -111,8 +114,20 @@ service cloud.firestore {
       return isManagerOrAdmin() || (isVerified() && myRole() == 'Consultant' && hasActiveWorkspaceAccess());
     }
 
+    function isQualityReviewer() {
+      return isReviewer() || (isVerified() && myRole() == 'QA/QC Inspector' && hasActiveWorkspaceAccess());
+    }
+
+    function isInspectionReviewer() {
+      return isQualityReviewer() || (isVerified() && myRole() == 'HSE Officer' && hasActiveWorkspaceAccess());
+    }
+
     function isFinanceOrAdmin() {
-      return isAdmin() || (isVerified() && (myRole() == 'Finance' || myRole() == 'Project Manager') && hasActiveWorkspaceAccess());
+      return isAdmin() || (
+        isVerified()
+        && myRole() in ['Finance', 'Quantity Surveyor', 'Project Manager']
+        && hasActiveWorkspaceAccess()
+      );
     }
 
     function myTenantId() {
@@ -144,11 +159,27 @@ service cloud.firestore {
     }
 
     function isNotExecutive() {
-      return isMasterAdmin() || (isOrgMember() && myRole() != 'Executive');
+      return isMasterAdmin() || (isOrgMember() && !(myRole() in ['Executive', 'External Auditor']));
+    }
+
+    function isFieldContributor() {
+      return isNotExecutive() && myRole() != 'Document Controller';
+    }
+
+    function isDocumentManager() {
+      return isMasterAdmin() || (isOrgMember() && myRole() == 'Document Controller');
     }
 
     function isFinanceViewer() {
-      return isPlatformStaff() || (isOrgMember() && myRole() in ['Administrator', 'Executive', 'Project Manager', 'Finance', 'Consultant']);
+      return isPlatformStaff() || (isOrgMember() && myRole() in [
+        'Administrator',
+        'Executive',
+        'Project Manager',
+        'Finance',
+        'Quantity Surveyor',
+        'Consultant',
+        'External Auditor'
+      ]);
     }
 
     function isNonEmptyStr(val, maxLen) {
@@ -164,11 +195,32 @@ service cloud.firestore {
     }
 
     function isValidRole(r) {
-      return r in ['Administrator', 'Executive', 'Project Manager', 'Site Engineer', 'Consultant', 'Finance'];
+      return r in [
+        'Administrator',
+        'Executive',
+        'Project Manager',
+        'Site Engineer',
+        'Consultant',
+        'Finance',
+        'Quantity Surveyor',
+        'HSE Officer',
+        'Subcontractor',
+        'External Auditor',
+        'QA/QC Inspector',
+        'Document Controller'
+      ];
     }
 
     function isValidPlatformRole(pr) {
-      return pr in ['None', 'Master Admin', 'Platform Operations', 'Platform Support', 'Platform Billing', 'Platform Auditor'];
+      return pr in [
+        'None',
+        'Master Admin',
+        'Platform Operations',
+        'Platform Support',
+        'Platform Billing',
+        'Platform Auditor',
+        'Sales / Demo Manager'
+      ];
     }
 
     function isValidUser(data) {
@@ -593,10 +645,10 @@ service cloud.firestore {
     match /fieldReports/{reportId} {
       allow get: if isValidId(reportId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(reportId) && isNotExecutive() && incomingTenantMatches() && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(reportId) && isFieldContributor() && incomingTenantMatches() && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
       allow update: if isValidId(reportId) && docTenantMatches() && incomingTenantMatches() && isValidFieldReport(incoming()) && incoming().projectId == existing().projectId && incoming().reporterUid == existing().reporterUid && (
         isAdmin() ||
-        isReviewer() ||
+        isQualityReviewer() ||
         (existing().reporterUid == request.auth.uid && existing().submissionStatus in ['Draft', 'Pending sync', 'Requires clarification', 'Sync failed'])
       );
       allow delete: if isValidId(reportId) && docTenantMatches() && (isAdmin() || (existing().reporterUid == request.auth.uid && existing().submissionStatus == 'Draft'));
@@ -606,8 +658,8 @@ service cloud.firestore {
     match /evidence/{evidenceId} {
       allow get: if isValidId(evidenceId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(evidenceId) && isNotExecutive() && incomingTenantMatches() && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
-      allow update: if isValidId(evidenceId) && isReviewer() && docTenantMatches() && incomingTenantMatches() && isValidEvidence(incoming()) && incoming().projectId == existing().projectId && incoming().uploaderUid == existing().uploaderUid;
+      allow create: if isValidId(evidenceId) && isFieldContributor() && incomingTenantMatches() && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(evidenceId) && isQualityReviewer() && docTenantMatches() && incomingTenantMatches() && isValidEvidence(incoming()) && incoming().projectId == existing().projectId && incoming().uploaderUid == existing().uploaderUid;
       allow delete: if isValidId(evidenceId) && isAdmin() && docTenantMatches();
     }
 
@@ -615,8 +667,8 @@ service cloud.firestore {
     match /risks/{riskId} {
       allow get: if isValidId(riskId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(riskId) && isNotExecutive() && incomingTenantMatches() && isValidRisk(incoming());
-      allow update: if isValidId(riskId) && isNotExecutive() && docTenantMatches() && incomingTenantMatches() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
+      allow create: if isValidId(riskId) && isFieldContributor() && incomingTenantMatches() && isValidRisk(incoming());
+      allow update: if isValidId(riskId) && isFieldContributor() && docTenantMatches() && incomingTenantMatches() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(riskId) && isManagerOrAdmin() && docTenantMatches();
     }
 
@@ -624,8 +676,8 @@ service cloud.firestore {
     match /issues/{issueId} {
       allow get: if isValidId(issueId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(issueId) && isNotExecutive() && incomingTenantMatches() && isValidIssue(incoming());
-      allow update: if isValidId(issueId) && isNotExecutive() && docTenantMatches() && incomingTenantMatches() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
+      allow create: if isValidId(issueId) && isFieldContributor() && incomingTenantMatches() && isValidIssue(incoming());
+      allow update: if isValidId(issueId) && isFieldContributor() && docTenantMatches() && incomingTenantMatches() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(issueId) && isManagerOrAdmin() && docTenantMatches();
     }
 
@@ -633,8 +685,8 @@ service cloud.firestore {
     match /inspections/{inspectionId} {
       allow get: if isValidId(inspectionId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(inspectionId) && isNotExecutive() && incomingTenantMatches() && isValidInspection(incoming());
-      allow update: if isValidId(inspectionId) && isReviewer() && docTenantMatches() && incomingTenantMatches() && isValidInspection(incoming()) && incoming().projectId == existing().projectId;
+      allow create: if isValidId(inspectionId) && isFieldContributor() && incomingTenantMatches() && isValidInspection(incoming());
+      allow update: if isValidId(inspectionId) && isInspectionReviewer() && docTenantMatches() && incomingTenantMatches() && isValidInspection(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(inspectionId) && isAdmin() && docTenantMatches();
     }
 
@@ -643,7 +695,7 @@ service cloud.firestore {
       allow get: if isValidId(instructionId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
       allow create: if isValidId(instructionId) && isReviewer() && incomingTenantMatches() && isValidInstruction(incoming());
-      allow update: if isValidId(instructionId) && isNotExecutive() && docTenantMatches() && incomingTenantMatches() && isValidInstruction(incoming()) && incoming().projectId == existing().projectId;
+      allow update: if isValidId(instructionId) && isFieldContributor() && docTenantMatches() && incomingTenantMatches() && isValidInstruction(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(instructionId) && isAdmin() && docTenantMatches();
     }
 
@@ -669,8 +721,8 @@ service cloud.firestore {
     match /documents/{docId} {
       allow get: if isValidId(docId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(docId) && isNotExecutive() && incomingTenantMatches() && isValidDocument(incoming());
-      allow update: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidDocument(incoming()) && incoming().projectId == existing().projectId;
+      allow create: if isValidId(docId) && (isNotExecutive() || isDocumentManager()) && incomingTenantMatches() && isValidDocument(incoming());
+      allow update: if isValidId(docId) && (isManagerOrAdmin() || isDocumentManager()) && docTenantMatches() && incomingTenantMatches() && isValidDocument(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches();
     }
 
@@ -687,9 +739,10 @@ service cloud.firestore {
       allow get: if isValidId(userId) && isVerified() && (
         request.auth.uid == userId ||
         isPlatformStaff() ||
-        isAdmin()
+        isAdmin() ||
+        isDemoAdmin()
       );
-      allow list: if isPlatformStaff() || isAdmin();
+      allow list: if isPlatformStaff() || isAdmin() || isDemoAdmin();
       allow create: if isValidId(userId)
         && isVerified()
         && isValidDemoSession(incoming())
@@ -755,11 +808,13 @@ service cloud.firestore {
       allow get: if isValidId(requestId) && isVerified() && (
         resource.data.uid == request.auth.uid ||
         isPlatformStaff() ||
-        isAdmin()
+        isAdmin() ||
+        isDemoAdmin()
       );
       allow list: if isVerified() && (
         isPlatformStaff() ||
         isAdmin() ||
+        isDemoAdmin() ||
         resource.data.uid == request.auth.uid
       );
       allow create: if isValidId(requestId)
@@ -796,8 +851,8 @@ service cloud.firestore {
 
     // Demo access audit log (append-only)
     match /demoAuditLogs/{logId} {
-      allow get: if isValidId(logId) && isVerified() && (isAdmin() || isPlatformStaff());
-      allow list: if isVerified() && (isAdmin() || isPlatformStaff());
+      allow get: if isValidId(logId) && isVerified() && (isAdmin() || isPlatformStaff() || isDemoAdmin());
+      allow list: if isVerified() && (isAdmin() || isPlatformStaff() || isDemoAdmin());
       allow create: if isValidId(logId)
         && isVerified()
         && isValidDemoAuditLog(incoming())
