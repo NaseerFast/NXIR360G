@@ -81,7 +81,7 @@ import { ProjectRiskForecastView } from './components/ProjectRiskForecastView';
 import { DEMO_BANNER_TEXT } from './data/demoSeedData';
 import { MasterAdminView } from './components/MasterAdminView';
 import { BillingView } from './components/BillingView';
-import { platformRoleHasPermission } from './config/permissions';
+import { getDefaultRouteForRole, platformRoleHasPermission } from './config/permissions';
 
 const NAV_GROUPS: {
   title: string;
@@ -193,10 +193,10 @@ const ROLE_WORKSPACES: Record<
     mobileRoutes: ['inspections', 'risks-issues', 'field-report', 'projects'],
   },
   Subcontractor: {
-    label: 'Work Package',
-    description: 'Assigned sites, claims & compliance',
-    groupOrder: ['Field Reporting', 'Commercial & Admin', 'Overview', 'Controls & Quality'],
-    mobileRoutes: ['projects', 'field-report', 'claims', 'compliance'],
+    label: 'Vendor & Bidding',
+    description: 'Open tenders, bids, compliance & claims',
+    groupOrder: ['Commercial & Admin', 'Overview', 'Field Reporting', 'Controls & Quality'],
+    mobileRoutes: ['tenders', 'projects', 'compliance', 'claims'],
   },
   'External Auditor': {
     label: 'Oversight Audit',
@@ -695,7 +695,10 @@ function WorkspaceShell() {
                   value={activeTenantId}
                   onChange={(e) => {
                     setActiveTenantId(e.target.value);
-                    navigate('dashboard', { projectId: null, siteId: null });
+                    navigate(canAccess('dashboard') ? 'dashboard' : getDefaultRouteForRole(activeRole), {
+                      projectId: null,
+                      siteId: null,
+                    });
                   }}
                   className="h-8 max-w-[140px] sm:max-w-[240px] md:max-w-[280px] px-2 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-500 cursor-pointer truncate"
                 >

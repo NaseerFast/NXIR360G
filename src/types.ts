@@ -195,6 +195,9 @@ export interface Tender {
   lga: string;
   location: string;
   description: string;
+  scopeDeliverables?: string;
+  eligibilityRequirements?: string;
+  linkedProjectId?: string;
   estimatedValue: number;
   closingDate: string;
   technicalWeight: number;

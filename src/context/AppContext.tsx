@@ -173,6 +173,87 @@ function writeStoredDemoSession(session: StoredDemoSession | null): void {
   }
 }
 
+export interface SignupIntent {
+  role?: 'Site Engineer' | 'Subcontractor';
+  tenantId?: string;
+  organisation?: string;
+}
+
+interface StoredPendingSignup extends SignupIntent {
+  email: string;
+  createdAt: number;
+}
+
+const PENDING_SIGNUP_STORAGE_KEY = 'nxir360_pending_signup_profile_v1';
+
+function savePendingSignupIntent(email: string, intent: SignupIntent): void {
+  if (typeof window === 'undefined') return;
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) return;
+  try {
+    const raw = localStorage.getItem(PENDING_SIGNUP_STORAGE_KEY);
+    const map = (raw ? JSON.parse(raw) : {}) as Record<string, StoredPendingSignup>;
+    const now = Date.now();
+    // Prune stale entries older than 48 hours
+    for (const key of Object.keys(map)) {
+      if (!map[key] || now - Number(map[key].createdAt || 0) > 48 * 60 * 60 * 1000) {
+        delete map[key];
+      }
+    }
+    map[cleanEmail] = {
+      email: cleanEmail,
+      role: intent.role === 'Subcontractor' ? 'Subcontractor' : 'Site Engineer',
+      tenantId: intent.tenantId?.trim() || GOV_TENANT_ID,
+      organisation: intent.organisation?.trim() || undefined,
+      createdAt: now,
+    };
+    localStorage.setItem(PENDING_SIGNUP_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function consumePendingSignupIntent(email: string): SignupIntent | null {
+  if (typeof window === 'undefined') return null;
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) return null;
+  try {
+    const raw = localStorage.getItem(PENDING_SIGNUP_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, StoredPendingSignup>;
+    const found = map[cleanEmail];
+    if (!found) return null;
+    delete map[cleanEmail];
+    localStorage.setItem(PENDING_SIGNUP_STORAGE_KEY, JSON.stringify(map));
+    if (Date.now() - Number(found.createdAt || 0) > 48 * 60 * 60 * 1000) return null;
+    return {
+      role: found.role === 'Subcontractor' ? 'Subcontractor' : 'Site Engineer',
+      tenantId: found.tenantId,
+      organisation: found.organisation,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function toPublicTenant(t: Tenant) {
+  const status: 'Active' | 'Trial' | 'Suspended' =
+    t.status === 'Trial' || t.status === 'Suspended' ? t.status : 'Active';
+  return {
+    id: t.id,
+    name: t.name.slice(0, 160),
+    shortName: (t.shortName || t.name).slice(0, 40),
+    code: (t.code || t.id).slice(0, 32),
+    sectorType: t.sectorType,
+    organizationType: (
+      t.organizationType || (t.sectorType === 'GOVERNMENT' ? 'Government MDA' : 'Private Client')
+    ).slice(0, 64),
+    state: (t.state || 'FCT Abuja').slice(0, 80),
+    status,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 function buildDemoProfile(
   role: UserRole,
   tenantId: string,
@@ -309,8 +390,11 @@ interface AppContextValue {
     password: string;
     organisation?: string;
     tenantId?: string;
+    role?: 'Site Engineer' | 'Subcontractor';
   }) => Promise<boolean>;
-  signInWithGoogle: (opts?: { demoMode?: boolean; demoRole?: UserRole }) => Promise<void>;
+  signInWithGoogle: (
+    opts?: { demoMode?: boolean; demoRole?: UserRole } & SignupIntent
+  ) => Promise<void>;
   signInWithFirebaseEmail: (
     creds: { email: string; password: string },
     opts?: { demoMode?: boolean; demoRole?: UserRole }
@@ -321,7 +405,7 @@ interface AppContextValue {
       email: string;
       password: string;
     },
-    opts?: { demoMode?: boolean; demoRole?: UserRole }
+    opts?: { demoMode?: boolean; demoRole?: UserRole } & SignupIntent
   ) => Promise<boolean>;
   sendFirebasePasswordReset: (email: string) => Promise<boolean>;
   startDemoSession: (minutes?: number, role?: UserRole) => void;
@@ -492,6 +576,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const demoServerOffsetRef = useRef<number>(0);
   const isDemoLoginIntentRef = useRef<boolean>(false);
   const pendingDemoRoleRef = useRef<UserRole | null>(null);
+  const pendingPopupSignupRef = useRef<SignupIntent | null>(null);
   const pendingRequestAfterAuthRef = useRef<{ reason: string; requestedDurationMinutes: number } | null>(null);
   const activeDemoSessionRef = useRef<DemoSession | null>(null);
   activeDemoSessionRef.current = activeDemoSession;
@@ -515,6 +600,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const rawPage = new URLSearchParams(window.location.search).get('page') as PageRoute | null;
     return rawPage && rawPage in ROUTE_ACCESS ? rawPage : 'dashboard';
   });
+  const routeRef = useRef<PageRoute>(route);
+  routeRef.current = route;
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return new URLSearchParams(window.location.search).get('project');
@@ -577,20 +664,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () =>
       Boolean(
         profile &&
+          authProvider !== 'demo' &&
           profile.role !== 'Administrator' &&
           activeRole !== 'Executive' &&
           activeRole !== 'External Auditor' &&
           activeRole !== 'Procurement Officer' &&
-          profile.assignedProjectIds &&
-          profile.assignedProjectIds.length > 0 &&
-          (settings.enforceProjectAssignment || activeRole === 'Subcontractor')
+          ((profile.assignedProjectIds &&
+            profile.assignedProjectIds.length > 0 &&
+            settings.enforceProjectAssignment) ||
+            activeRole === 'Subcontractor')
       ),
-    [settings.enforceProjectAssignment, profile, activeRole]
+    [settings.enforceProjectAssignment, profile, activeRole, authProvider]
   );
 
   const allowedProjectIdSet = useMemo(() => {
     if (!isProjectScoped || !profile) return null;
-    return new Set(profile.assignedProjectIds);
+    return new Set(profile.assignedProjectIds || []);
   }, [isProjectScoped, profile]);
 
   const inScope = useCallback(
@@ -800,6 +889,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     laragonMysqlService.checkHealth().then((status) => {
       window.dispatchEvent(new CustomEvent('nxir360-mysql-status', { detail: status }));
     });
+    // Load active/trial organizations from public non-PII directory so LoginView signup displays Master Admin orgs
+    getDocs(
+      query(
+        collection(db, 'publicTenants'),
+        where('status', 'in', ['Active', 'Trial']),
+        limit(50)
+      )
+    )
+      .then((snap) => {
+        if (!snap.empty) {
+          registerTenants(snap.docs.map((d) => d.data() as Tenant));
+        }
+      })
+      .catch(() => {
+        // ignore if offline or directory not yet populated
+      });
     const onOnline = () => setBrowserOnline(true);
     const onOffline = () => setBrowserOnline(false);
     window.addEventListener('online', onOnline);
@@ -808,7 +913,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, []);
+  }, [registerTenants]);
 
   // Load or provision user profile on auth change (strict per-session login check)
   useEffect(() => {
@@ -886,15 +991,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const nowIso = new Date().toISOString();
 
           let resolvedProfile: UserProfile;
+          const popupIntent = pendingPopupSignupRef.current;
+          pendingPopupSignupRef.current = null;
           if (!snap.exists()) {
+            const emailIntent = consumePendingSignupIntent(user.email || '');
+            const signupIntent = popupIntent || emailIntent;
+            const requestedRole: UserRole =
+              !demoIntent && signupIntent?.role === 'Subcontractor'
+                ? 'Subcontractor'
+                : 'Site Engineer';
+            const chosenTenantId =
+              !demoIntent && signupIntent?.tenantId?.trim()
+                ? signupIntent.tenantId.trim()
+                : GOV_TENANT_ID;
+            const chosenOrg = demoIntent
+              ? 'Demo Evaluation Visitor'
+              : signupIntent?.organisation?.trim() ||
+                (requestedRole === 'Subcontractor'
+                  ? user.displayName || 'Registered Contractor'
+                  : 'NG3GRIDX Infrastructure Ltd');
             const newProfile: UserProfile = {
               uid: user.uid,
-              tenantId: GOV_TENANT_ID,
+              tenantId: chosenTenantId,
               name: user.displayName || user.email?.split('@')[0] || 'NG3GRIDX User',
               email: user.email || '',
-              role: isBootstrap ? 'Administrator' : 'Site Engineer',
+              role: isBootstrap ? 'Administrator' : requestedRole,
               platformRole: isBootstrap ? 'Master Admin' : 'None',
-              organisation: demoIntent ? 'Demo Evaluation Visitor' : 'NG3GRIDX Infrastructure Ltd',
+              organisation: chosenOrg,
               accountStatus: 'Active',
               assignedProjectIds: [],
               lastLoginAt: nowIso,
@@ -904,7 +1027,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             await setDoc(userRef, newProfile);
             await setDoc(doc(db, 'teamDirectory', user.uid), {
               uid: newProfile.uid,
-              tenantId: GOV_TENANT_ID,
+              tenantId: newProfile.tenantId || GOV_TENANT_ID,
               name: newProfile.name,
               role: newProfile.role,
               platformRole: newProfile.platformRole,
@@ -1099,6 +1222,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (!isPlatformStaffRole(resolvedProfile.platformRole)) {
             setActiveTenantId(resolvedProfile.tenantId || GOV_TENANT_ID);
           }
+          const resolvedPlatformRole: PlatformRole = isBootstrap
+            ? 'Master Admin'
+            : resolvedProfile.platformRole || 'None';
+          if (!canAccessRoute(resolvedProfile.role, routeRef.current, resolvedPlatformRole)) {
+            setRoute(getDefaultRouteForRole(resolvedProfile.role));
+          }
           setProfile(resolvedProfile);
         } catch (err) {
           console.error('Profile load/create failed:', err);
@@ -1118,6 +1247,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (unsub) unsub();
     };
   }, []);
+
+  useEffect(() => {
+    if (!profile) return;
+    if (!canAccessRoute(activeRole, route, activePlatformRole)) {
+      const fallback = getDefaultRouteForRole(activeRole);
+      if (fallback !== route) {
+        setRoute(fallback);
+      }
+    }
+  }, [profile, activeRole, activePlatformRole, route]);
 
   const refreshAllData = useCallback(async () => {
     if (!profile || !authProvider || profile.accountStatus !== 'Active') return;
@@ -1346,7 +1485,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       if (tenantSnap && !tenantSnap.empty) {
-        registerTenants(tenantSnap.docs.map((d) => d.data() as Tenant));
+        const fetchedTenants = tenantSnap.docs.map((d) => d.data() as Tenant);
+        registerTenants(fetchedTenants);
+        if (isPlatformAccount) {
+          // Ensure publicTenants stays synchronized so Master Admin orgs appear on external vendor sign-up
+          void getDocs(query(collection(db, 'publicTenants'), limit(50)))
+            .then((pubSnap) => {
+              const pubMap = new Map(pubSnap.docs.map((d) => [d.id, d.data()]));
+              for (const t of fetchedTenants) {
+                const pub = toPublicTenant(t);
+                const cur = pubMap.get(t.id) as { name?: string; status?: string } | undefined;
+                if (!cur || cur.name !== pub.name || cur.status !== pub.status) {
+                  void setDoc(doc(db, 'publicTenants', t.id), pub, { merge: true }).catch(() => {});
+                }
+              }
+            })
+            .catch(() => {});
+        }
       }
 
       const globalSettings = setSnap && setSnap.exists()
@@ -1380,6 +1535,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         .map((t) => t.id);
 
       const assignedIds = (profile.assignedProjectIds || []).filter(Boolean).slice(0, 30);
+      const skipProjectScopedReads = isBidderOnly && assignedIds.length === 0;
       const shouldProjectScope =
         !isPlatformAccount &&
         profile.role !== 'Administrator' &&
@@ -1422,7 +1578,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         dirSnap,
         billInvSnap,
       ] = await Promise.all([
-        shouldProjectScope
+        skipProjectScopedReads
+          ? Promise.resolve<Project[]>([])
+          : shouldProjectScope
           ? Promise.all(assignedIds.map((pid) => getDoc(doc(db, 'projects', pid)).catch(() => null))).then(
               (snaps) =>
                 snaps
@@ -1433,14 +1591,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : getDocs(scopedQ('projects', 200)).then((s) =>
               s.docs.map((d) => ({ ...(d.data() as Omit<Project, 'id'>), id: d.id }))
             ),
-        getDocs(projectChildQ('sites', 300)),
-        getDocs(projectChildQ('activities', 400)),
-        getDocs(projectChildQ('fieldReports', 300)),
-        getDocs(projectChildQ('evidence', 200)),
-        getDocs(projectChildQ('risks', 250)),
-        getDocs(projectChildQ('issues', 250)),
-        getDocs(projectChildQ('inspections', 200)),
-        getDocs(projectChildQ('instructions', 200)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('sites', 300)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('activities', 400)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('fieldReports', 300)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('evidence', 200)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('risks', 250)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('issues', 250)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('inspections', 200)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('instructions', 200)),
         canReadFinance ? getDocs(projectChildQ('paymentCertificates', 200)) : Promise.resolve(null),
         canReadFinance ? getDocs(projectChildQ('variations', 200)) : Promise.resolve(null),
         !canReadTenders
@@ -1495,9 +1653,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 : scopedQ('complianceDocs', 200)
             ).catch(() => null)
           : Promise.resolve(null),
-        getDocs(projectChildQ('siteVisitors', 200)).catch(() => null),
-        getDocs(projectChildQ('safetyIncidents', 200)).catch(() => null),
-        canReadClaims
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('siteVisitors', 200)).catch(() => null),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('safetyIncidents', 200)).catch(() => null),
+        canReadClaims && !skipProjectScopedReads
           ? getDocs(
               isBidderOnly
                 ? query(
@@ -1509,25 +1667,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 : projectChildQ('milestoneClaims', 200)
             ).catch(() => null)
           : Promise.resolve(null),
-        getDocs(projectChildQ('documents', 200)),
+        skipProjectScopedReads ? Promise.resolve(null) : getDocs(projectChildQ('documents', 200)),
         getDocs(scopedQ('auditLogs', 200)),
         getDocs(scopedQ('teamDirectory', 150)),
         canReadBilling ? getDocs(scopedQ('billingInvoices', 150)).catch(() => null) : Promise.resolve(null),
       ]);
 
       setProjects(projRecords);
-      setSites(siteSnap.docs.map((d) => ({ ...(d.data() as Omit<Site, 'id'>), id: d.id })));
-      setActivities(actSnap.docs.map((d) => ({ ...(d.data() as Omit<Activity, 'id'>), id: d.id })));
+      setSites(siteSnap ? siteSnap.docs.map((d) => ({ ...(d.data() as Omit<Site, 'id'>), id: d.id })) : []);
+      setActivities(actSnap ? actSnap.docs.map((d) => ({ ...(d.data() as Omit<Activity, 'id'>), id: d.id })) : []);
       setFieldReports(
-        repSnap.docs
-          .map((d) => ({ ...(d.data() as Omit<FieldReport, 'id'>), id: d.id }))
-          .sort((a, b) => (b.reportDate || '').localeCompare(a.reportDate || ''))
+        repSnap
+          ? repSnap.docs
+              .map((d) => ({ ...(d.data() as Omit<FieldReport, 'id'>), id: d.id }))
+              .sort((a, b) => (b.reportDate || '').localeCompare(a.reportDate || ''))
+          : []
       );
-      setEvidence(evSnap.docs.map((d) => ({ ...(d.data() as Omit<Evidence, 'id'>), id: d.id })));
-      setRisks(riskSnap.docs.map((d) => ({ ...(d.data() as Omit<Risk, 'id'>), id: d.id })));
-      setIssues(issSnap.docs.map((d) => ({ ...(d.data() as Omit<Issue, 'id'>), id: d.id })));
-      setInspections(inspSnap.docs.map((d) => ({ ...(d.data() as Omit<Inspection, 'id'>), id: d.id })));
-      setInstructions(instSnap.docs.map((d) => ({ ...(d.data() as Omit<ConsultantInstruction, 'id'>), id: d.id })));
+      setEvidence(evSnap ? evSnap.docs.map((d) => ({ ...(d.data() as Omit<Evidence, 'id'>), id: d.id })) : []);
+      setRisks(riskSnap ? riskSnap.docs.map((d) => ({ ...(d.data() as Omit<Risk, 'id'>), id: d.id })) : []);
+      setIssues(issSnap ? issSnap.docs.map((d) => ({ ...(d.data() as Omit<Issue, 'id'>), id: d.id })) : []);
+      setInspections(inspSnap ? inspSnap.docs.map((d) => ({ ...(d.data() as Omit<Inspection, 'id'>), id: d.id })) : []);
+      setInstructions(instSnap ? instSnap.docs.map((d) => ({ ...(d.data() as Omit<ConsultantInstruction, 'id'>), id: d.id })) : []);
       setPayments(paySnap ? paySnap.docs.map((d) => ({ ...(d.data() as Omit<PaymentCertificate, 'id'>), id: d.id })) : []);
       setVariations(varSnap ? varSnap.docs.map((d) => ({ ...(d.data() as Omit<Variation, 'id'>), id: d.id })) : []);
       setBids(
@@ -1559,7 +1719,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''))
           : []
       );
-      setDocuments(docSnap.docs.map((d) => ({ ...(d.data() as Omit<ProjectDocument, 'id'>), id: d.id })));
+      setDocuments(docSnap ? docSnap.docs.map((d) => ({ ...(d.data() as Omit<ProjectDocument, 'id'>), id: d.id })) : []);
       setAuditLogs(
         logSnap.docs
           .map((d) => ({ ...(d.data() as Omit<AuditLog, 'id'>), id: d.id }))
@@ -1719,6 +1879,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!isPlatformStaffRole(user.platformRole)) {
         setActiveTenantId(user.tenantId || GOV_TENANT_ID);
       }
+      if (!canAccessRoute(user.role, routeRef.current, user.platformRole || 'None')) {
+        setRoute(getDefaultRouteForRole(user.role));
+      }
       setAuthReady(true);
     },
     [setActiveTenantId]
@@ -1752,6 +1915,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       password: string;
       organisation?: string;
       tenantId?: string;
+      role?: 'Site Engineer' | 'Subcontractor';
     }): Promise<boolean> => {
       setAuthError(null);
       setSessionNotice(null);
@@ -1772,34 +1936,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [activateLaragonSession, notify]
   );
 
-  const signInWithGoogle = useCallback(async (opts?: { demoMode?: boolean; demoRole?: UserRole }) => {
-    setAuthError(null);
-    setSessionNotice(null);
-    setSigningIn(true);
-    const attemptStart = Date.now();
-    if (opts?.demoMode) {
-      isDemoLoginIntentRef.current = true;
-      pendingDemoRoleRef.current = opts.demoRole || 'Executive';
-      setPendingDemoRoleIntentState(opts.demoRole || 'Executive');
-    } else {
-      isDemoLoginIntentRef.current = false;
-    }
-    try {
-      await authPersistenceReady;
-      // Mark this tab's active session BEFORE signInWithPopup so onAuthStateChanged recognizes the fresh login.
-      activeSessionInMemoryRef.current = true;
-      lastActiveRef.current = attemptStart;
-      timeoutTriggeredRef.current = false;
-      try {
-        sessionStorage.setItem(SESSION_ACTIVITY_KEY, String(attemptStart));
-      } catch {
-        // ignore storage restrictions (in-memory ref keeps this login alive)
+  const signInWithGoogle = useCallback(
+    async (opts?: { demoMode?: boolean; demoRole?: UserRole } & SignupIntent) => {
+      setAuthError(null);
+      setSessionNotice(null);
+      setSigningIn(true);
+      const attemptStart = Date.now();
+      if (opts?.demoMode) {
+        isDemoLoginIntentRef.current = true;
+        pendingDemoRoleRef.current = opts.demoRole || 'Executive';
+        setPendingDemoRoleIntentState(opts.demoRole || 'Executive');
+        pendingPopupSignupRef.current = null;
+      } else {
+        isDemoLoginIntentRef.current = false;
+        pendingPopupSignupRef.current =
+          opts?.role || opts?.tenantId || opts?.organisation
+            ? {
+                role: opts.role === 'Subcontractor' ? 'Subcontractor' : 'Site Engineer',
+                tenantId: opts.tenantId,
+                organisation: opts.organisation,
+              }
+            : null;
       }
-      await signInWithPopup(auth, googleProvider);
-      notify('success', opts?.demoMode ? 'Authenticating 60-minute demo access...' : 'Signed in to NG3GRIDX.');
-    } catch (err: unknown) {
-      activeSessionInMemoryRef.current = false;
-      isDemoLoginIntentRef.current = false;
+      try {
+        await authPersistenceReady;
+        // Mark this tab's active session BEFORE signInWithPopup so onAuthStateChanged recognizes the fresh login.
+        activeSessionInMemoryRef.current = true;
+        lastActiveRef.current = attemptStart;
+        timeoutTriggeredRef.current = false;
+        try {
+          sessionStorage.setItem(SESSION_ACTIVITY_KEY, String(attemptStart));
+        } catch {
+          // ignore storage restrictions (in-memory ref keeps this login alive)
+        }
+        await signInWithPopup(auth, googleProvider);
+        notify('success', opts?.demoMode ? 'Authenticating 60-minute demo access...' : 'Signed in to NG3GRIDX.');
+      } catch (err: unknown) {
+        activeSessionInMemoryRef.current = false;
+        isDemoLoginIntentRef.current = false;
+        pendingPopupSignupRef.current = null;
       try {
         sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
       } catch {
@@ -1929,7 +2104,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const registerWithFirebaseEmail = useCallback(
     async (
       payload: { name: string; email: string; password: string },
-      opts?: { demoMode?: boolean; demoRole?: UserRole }
+      opts?: { demoMode?: boolean; demoRole?: UserRole } & SignupIntent
     ): Promise<boolean> => {
       setAuthError(null);
       setSessionNotice(null);
@@ -1943,12 +2118,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // non-fatal
         }
+        if (!opts?.demoMode) {
+          savePendingSignupIntent(payload.email, {
+            role: opts?.role === 'Subcontractor' ? 'Subcontractor' : 'Site Engineer',
+            tenantId: opts?.tenantId || GOV_TENANT_ID,
+            organisation: opts?.organisation,
+          });
+        }
         await sendEmailVerification(cred.user);
         await signOut(auth);
         if (opts?.demoMode) {
           setPendingDemoRoleIntent(opts.demoRole || 'Executive');
           setSessionNotice(
             `Demo account created for ${payload.email}. Click the verification link in your inbox, then sign in on this page to start your 60-minute demo.`
+          );
+        } else if (opts?.role === 'Subcontractor') {
+          setSessionNotice(
+            `Vendor account created for ${payload.email}. Check your inbox and click the verification link, then sign in to view open tenders and submit bids.`
           );
         } else {
           setSessionNotice(
@@ -2574,7 +2760,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const batch = writeBatch(db);
       if (profile.role === 'Administrator') {
-        for (const t of bundle.tenants) batch.set(doc(db, 'tenants', t.id), t);
+        for (const t of bundle.tenants) {
+          batch.set(doc(db, 'tenants', t.id), t);
+          if (isPlatformUser) {
+            batch.set(doc(db, 'publicTenants', t.id), toPublicTenant(t), { merge: true });
+          }
+        }
         for (const td of bundle.teamDirectory) batch.set(doc(db, 'teamDirectory', td.uid), td);
       }
       for (const p of bundle.projects) batch.set(doc(db, 'projects', p.id), p);
@@ -3782,6 +3973,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           })
         );
 
+        const targetProjectToGrant = createdProjectId || tender.linkedProjectId;
+        if (
+          authProvider === 'firebase' &&
+          (profile.role === 'Administrator' || isMasterAdmin) &&
+          !winningBid.isLoggedInternally &&
+          winningBid.bidderUid &&
+          !winningBid.bidderUid.startsWith('offline-') &&
+          targetProjectToGrant
+        ) {
+          try {
+            const vendorRef = doc(db, 'users', winningBid.bidderUid);
+            const vendorSnap = await getDoc(vendorRef);
+            if (vendorSnap.exists()) {
+              const vendorData = vendorSnap.data() as UserProfile;
+              const existingAssigned = Array.isArray(vendorData.assignedProjectIds)
+                ? vendorData.assignedProjectIds
+                : [];
+              if (!existingAssigned.includes(targetProjectToGrant)) {
+                const nextAssigned = [...existingAssigned, targetProjectToGrant];
+                await updateDoc(vendorRef, { assignedProjectIds: nextAssigned, updatedAt: nowIso });
+                await setDoc(
+                  doc(db, 'teamDirectory', winningBid.bidderUid),
+                  { assignedProjectIds: nextAssigned, updatedAt: nowIso },
+                  { merge: true }
+                );
+              }
+            }
+          } catch {
+            // non-fatal if bidder profile is external or unassigned
+          }
+        }
+
         await addAuditLog(
           'Awarded Contract',
           'Tender',
@@ -4307,6 +4530,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         if (authProvider === 'firebase') {
           await setDoc(doc(db, 'tenants', id), record);
+          await setDoc(doc(db, 'publicTenants', id), toPublicTenant(record), { merge: true });
         }
         upsertTenantLocal(record);
         await addAuditLog('Created Organization', 'Tenant', id, '', `${record.name} (${record.plan})`);
@@ -4342,6 +4566,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         if (authProvider === 'firebase') {
           await setDoc(doc(db, 'tenants', tenantId), merged, { merge: true });
+          await setDoc(doc(db, 'publicTenants', tenantId), toPublicTenant(merged), { merge: true });
         }
         upsertTenantLocal(merged);
         await addAuditLog(
@@ -4372,6 +4597,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         if (authProvider === 'firebase') {
           await deleteDoc(doc(db, 'tenants', tenantId));
+          await deleteDoc(doc(db, 'publicTenants', tenantId)).catch(() => {});
         }
         removeTenantLocal(tenantId);
         await addAuditLog('Deleted Organization', 'Tenant', tenantId, 'Active', 'Deleted');
@@ -4417,7 +4643,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (authProvider === 'firebase') {
           await setDoc(doc(db, 'billingInvoices', invoice.id), invoice);
           if (tenantPatch) {
-            await setDoc(doc(db, 'tenants', targetTenant.id), { ...targetTenant, ...tenantPatch }, { merge: true });
+            const merged = { ...targetTenant, ...tenantPatch };
+            await setDoc(doc(db, 'tenants', targetTenant.id), merged, { merge: true });
+            if (isPlatformUser) {
+              await setDoc(doc(db, 'publicTenants', targetTenant.id), toPublicTenant(merged), { merge: true }).catch(() => {});
+            }
           }
         }
         setBillingInvoices((prev) => [invoice, ...prev]);
@@ -4500,6 +4730,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
           if (tenantUpdated) {
             await setDoc(doc(db, 'tenants', tenantUpdated.id), tenantUpdated, { merge: true });
+            if (isPlatformUser) {
+              await setDoc(doc(db, 'publicTenants', tenantUpdated.id), toPublicTenant(tenantUpdated), { merge: true }).catch(() => {});
+            }
           }
         }
         setBillingInvoices((prev) => prev.map((x) => (x.id === invoiceId ? updated : x)));
@@ -4538,6 +4771,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         if (authProvider === 'firebase') {
           await setDoc(doc(db, 'tenants', tenantId), updated, { merge: true });
+          await setDoc(doc(db, 'publicTenants', tenantId), toPublicTenant(updated), { merge: true }).catch(() => {});
         }
         upsertTenantLocal(updated);
         await addAuditLog('Extended Organization Trial', 'Tenant', tenantId, target.trialEndsAt || 'None', `+${extraDays}d -> ${nextEnd}`);
@@ -4606,6 +4840,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         if (authProvider === 'firebase') {
           await setDoc(doc(db, 'tenants', tenantId), updated, { merge: true });
+          await setDoc(doc(db, 'publicTenants', tenantId), toPublicTenant(updated), { merge: true }).catch(() => {});
         }
         upsertTenantLocal(updated);
         await addAuditLog('Updated Billing Status', 'Tenant', tenantId, target.status || 'Active', status);

@@ -630,6 +630,7 @@ export function UsersAdminView() {
     canAccess,
     navigate,
   } = useApp();
+  const { tenants } = useTenant();
   const [adminTab, setAdminTab] = useState<'users' | 'demo-access'>('users');
   const [pendingDemoRequests, setPendingDemoRequests] = useState(0);
   const [assigningUid, setAssigningUid] = useState<string | null>(null);
@@ -735,6 +736,7 @@ export function UsersAdminView() {
             <tr>
               <th className="py-3 px-4">User</th>
               <th className="py-3 px-3">Organisation</th>
+              {isPlatformUser && <th className="py-3 px-3">Workspace</th>}
               <th className="py-3 px-3">Role</th>
               <th className="py-3 px-3">Assigned Projects</th>
               <th className="py-3 px-4">Account Status</th>
@@ -759,6 +761,30 @@ export function UsersAdminView() {
                     )}
                   </td>
                   <td className="py-3 px-3 text-slate-700">{u.organisation}</td>
+                  {isPlatformUser && (
+                    <td className="py-3 px-3">
+                      {isRealAdminRow && !isProtectedAdmin ? (
+                        <select
+                          aria-label={`Workspace for ${u.name}`}
+                          value={u.tenantId || 'tenant-gov-ng'}
+                          onChange={(e) => updateUserAdmin(u.uid, { tenantId: e.target.value })}
+                          className="h-8 px-2 text-xs bg-white border border-slate-300 rounded max-w-[180px]"
+                        >
+                          {tenants.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.shortName || t.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-[11px] text-slate-500">
+                          {tenants.find((t) => t.id === (u.tenantId || 'tenant-gov-ng'))?.shortName ||
+                            u.tenantId ||
+                            'Default'}
+                        </span>
+                      )}
+                    </td>
+                  )}
                   <td className="py-3 px-3">
                     {isRealAdminRow && !isProtectedAdmin ? (
                       <select

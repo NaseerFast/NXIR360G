@@ -52,6 +52,7 @@ export function LoginView() {
   } = useApp();
 
   const [view, setView] = useState<'login' | 'demo'>(readInitialAuthView);
+  const [portalType, setPortalType] = useState<'staff' | 'vendor'>('staff');
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -61,6 +62,8 @@ export function LoginView() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const selectableTenants = tenants.filter((t) => t.status !== 'Suspended');
+  const isVendorPortal = portalType === 'vendor';
   const [endpointUrl, setEndpointUrl] = useState<string>(() => laragonMysqlService.getEndpointUrl());
   const [showEndpointConfig, setShowEndpointConfig] = useState(false);
   const [draftEndpoint, setDraftEndpoint] = useState<string>(() => laragonMysqlService.getEndpointUrl());
@@ -159,6 +162,10 @@ export function LoginView() {
       setLocalError('Please enter your full name.');
       return;
     }
+    if (isVendorPortal && organisation.trim().length < 2) {
+      setLocalError('Please enter your company or contractor name.');
+      return;
+    }
     if (password.length < 8) {
       setLocalError('Password must be at least 8 characters long.');
       return;
@@ -168,6 +175,8 @@ export function LoginView() {
       return;
     }
 
+    const signupRole = isVendorPortal ? 'Subcontractor' : 'Site Engineer';
+
     if (endpointUrl) {
       await registerWithLaragon({
         name: name.trim(),
@@ -175,13 +184,21 @@ export function LoginView() {
         password,
         organisation: organisation.trim() || undefined,
         tenantId,
+        role: signupRole,
       });
     } else {
-      const ok = await registerWithFirebaseEmail({
-        name: name.trim(),
-        email: cleanEmail,
-        password,
-      });
+      const ok = await registerWithFirebaseEmail(
+        {
+          name: name.trim(),
+          email: cleanEmail,
+          password,
+        },
+        {
+          role: signupRole,
+          tenantId,
+          organisation: organisation.trim() || undefined,
+        }
+      );
       if (ok) {
         setPassword('');
         setConfirmPassword('');
@@ -265,13 +282,57 @@ export function LoginView() {
       {/* Right Authentication Panel */}
       <div className="lg:col-span-5 flex items-center justify-center p-6 sm:p-10 bg-white">
         <div className="w-full max-w-sm space-y-5">
-          <div>
-            <h2 className="text-2xl font-display font-bold text-slate-900">
-              {mode === 'login' ? 'Sign in to workspace' : 'Create your account'}
-            </h2>
-            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Sign in with Google or your workspace email and password.
-            </p>
+          <div className="space-y-3">
+            {/* Portal Switcher */}
+            <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setPortalType('staff');
+                  setLocalError(null);
+                  clearAuthError();
+                }}
+                className={`h-8 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                  !isVendorPortal
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Workspace Staff
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPortalType('vendor');
+                  setLocalError(null);
+                  clearAuthError();
+                }}
+                className={`h-8 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                  isVendorPortal
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Vendor / Subcontractor
+              </button>
+            </div>
+
+            <div>
+              <h2 className="text-2xl font-display font-bold text-slate-900">
+                {isVendorPortal
+                  ? mode === 'login'
+                    ? 'Contractor Bid Portal'
+                    : 'Register as a Vendor'
+                  : mode === 'login'
+                  ? 'Sign in to workspace'
+                  : 'Create your account'}
+              </h2>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                {isVendorPortal
+                  ? 'Sign in or register to view open contracts, inspect project scope, upload compliance documents, and submit sealed bids.'
+                  : 'Sign in with Google or your workspace email and password.'}
+              </p>
+            </div>
           </div>
 
           {sessionNotice && (
@@ -304,7 +365,21 @@ export function LoginView() {
           <button
             type="button"
             disabled={signingIn}
-            onClick={() => void signInWithGoogle()}
+            onClick={() => {
+              if (isVendorPortal && mode === 'signup' && !organisation.trim()) {
+                setLocalError('Enter your company name below first, then continue with Google (or use email signup).');
+                return;
+              }
+              void signInWithGoogle(
+                isVendorPortal
+                  ? {
+                      role: 'Subcontractor',
+                      tenantId,
+                      organisation: organisation.trim() || undefined,
+                    }
+                  : undefined
+              );
+            }}
             className="w-full h-11 flex items-center justify-center gap-2.5 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer shadow-xs"
           >
             <svg className="w-4 h-4 shrink-0 bg-white rounded-full p-0.5" viewBox="0 0 24 24" aria-hidden="true">
@@ -313,7 +388,13 @@ export function LoginView() {
                 d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
               />
             </svg>
-            <span>{signingIn ? 'Opening Google Sign-In...' : 'Continue with Google'}</span>
+            <span>
+              {signingIn
+                ? 'Opening Google Sign-In...'
+                : isVendorPortal
+                ? 'Continue as Vendor with Google'
+                : 'Continue with Google'}
+            </span>
           </button>
 
           <div className="relative py-0.5">
@@ -388,38 +469,44 @@ export function LoginView() {
               />
             </div>
 
-            {mode === 'signup' && endpointUrl && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {(mode === 'signup' || isVendorPortal) && (
+              <div className="space-y-3 rounded-lg bg-slate-50 border border-slate-200 p-3">
                 <div>
-                  <label htmlFor="auth-org" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Organisation
-                  </label>
-                  <input
-                    id="auth-org"
-                    type="text"
-                    value={organisation}
-                    onChange={(e) => setOrganisation(e.target.value)}
-                    placeholder="Ministry / Firm"
-                    className="w-full h-10 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="auth-tenant" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Organization Workspace
+                  <label htmlFor="auth-tenant" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    {isVendorPortal ? 'Contracting Organization Workspace *' : 'Organization Workspace'}
                   </label>
                   <select
                     id="auth-tenant"
                     value={tenantId}
                     onChange={(e) => setTenantId(e.target.value)}
-                    className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                    className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
                   >
-                    {tenants.map((t) => (
+                    {(selectableTenants.length > 0 ? selectableTenants : tenants).map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.name}
+                        {t.name} ({t.sectorType === 'GOVERNMENT' ? 'Public MDA' : 'Private'})
                       </option>
                     ))}
                   </select>
                 </div>
+                {(mode === 'signup' || isVendorPortal) && (
+                  <div>
+                    <label htmlFor="auth-org" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      {isVendorPortal
+                        ? mode === 'signup'
+                          ? 'Company / Contractor Name *'
+                          : 'Company Name (for new vendor accounts)'
+                        : 'Organisation / Department (optional)'}
+                    </label>
+                    <input
+                      id="auth-org"
+                      type="text"
+                      value={organisation}
+                      onChange={(e) => setOrganisation(e.target.value)}
+                      placeholder={isVendorPortal ? 'e.g., Meridian Civil Engineering Ltd' : 'Ministry / Firm'}
+                      className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                    />
+                  </div>
+                )}
               </div>
             )}
 

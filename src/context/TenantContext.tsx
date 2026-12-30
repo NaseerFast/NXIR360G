@@ -180,7 +180,10 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       for (const t of DEFAULT_TENANTS) map.set(t.id, t);
       for (const t of prev) map.set(t.id, t);
       for (const t of incoming) {
-        if (t && t.id && t.name) map.set(t.id, t);
+        if (t && t.id && t.name) {
+          const prevEntry = map.get(t.id);
+          map.set(t.id, prevEntry ? { ...prevEntry, ...t } : t);
+        }
       }
       const next = Array.from(map.values());
       persistTenantsCache(next);

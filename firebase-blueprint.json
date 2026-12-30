@@ -76,6 +76,23 @@
       },
       "required": ["id", "name", "sectorType"]
     },
+    "PublicTenant": {
+      "title": "PublicTenant",
+      "description": "Non-PII organization workspace summary readable on sign-up portal for external vendor registration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 160 },
+        "shortName": { "type": "string", "maxLength": 40 },
+        "code": { "type": "string", "maxLength": 32 },
+        "sectorType": { "type": "string", "enum": ["GOVERNMENT", "PRIVATE"] },
+        "organizationType": { "type": "string", "maxLength": 64 },
+        "state": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Active", "Trial", "Suspended"] },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "sectorType", "status"]
+    },
     "TeamDirectoryEntry": {
       "title": "TeamDirectoryEntry",
       "description": "Non-PII directory entry for team assignments",
@@ -464,6 +481,9 @@
         "lga": { "type": "string", "maxLength": 120 },
         "location": { "type": "string", "maxLength": 240 },
         "description": { "type": "string", "maxLength": 2000 },
+        "scopeDeliverables": { "type": "string", "maxLength": 2000 },
+        "eligibilityRequirements": { "type": "string", "maxLength": 1000 },
+        "linkedProjectId": { "type": "string", "maxLength": 128 },
         "estimatedValue": { "type": "number" },
         "closingDate": { "type": "string", "maxLength": 32 },
         "technicalWeight": { "type": "number" },
@@ -634,6 +654,7 @@
   "firestore": {
     "/users/{userId}": { "schema": { "$ref": "#/entities/User" }, "description": "User profiles containing email PII" },
     "/tenants/{tenantId}": { "schema": { "$ref": "#/entities/Tenant" }, "description": "Multi-tenant organization workspaces" },
+    "/publicTenants/{tenantId}": { "schema": { "$ref": "#/entities/PublicTenant" }, "description": "Non-PII organization workspace summaries for external vendor signup" },
     "/teamDirectory/{userId}": { "schema": { "$ref": "#/entities/TeamDirectoryEntry" }, "description": "Public internal team directory without PII" },
     "/settings/{settingId}": { "schema": { "$ref": "#/entities/SystemSettings" }, "description": "Global health score configuration" },
     "/projects/{projectId}": { "schema": { "$ref": "#/entities/Project" }, "description": "Government infrastructure projects" },

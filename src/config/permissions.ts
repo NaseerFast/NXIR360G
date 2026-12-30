@@ -728,9 +728,11 @@ export function canAccessRoute(
 export function getDefaultRouteForRole(role: UserRole): PageRoute {
   switch (role) {
     case 'Site Engineer':
-    case 'Subcontractor':
     case 'Document Controller':
       return 'projects';
+    case 'Subcontractor':
+    case 'Procurement Officer':
+      return 'tenders';
     case 'Consultant':
     case 'QA/QC Inspector':
       return 'review-queue';

@@ -145,10 +145,12 @@ service cloud.firestore {
       return isPlatformStaff()
         || myRole() in ['Administrator', 'Executive', 'External Auditor', 'Procurement Officer']
         || !isProjectScopedEnforcementActive()
-        || !(hasProfile()
+        || (myRole() != 'Subcontractor' && !(hasProfile()
             && ('assignedProjectIds' in get(userDocPath(request.auth.uid)).data)
-            && get(userDocPath(request.auth.uid)).data.assignedProjectIds.size() > 0)
-        || (projectId in get(userDocPath(request.auth.uid)).data.assignedProjectIds);
+            && get(userDocPath(request.auth.uid)).data.assignedProjectIds.size() > 0))
+        || (hasProfile()
+            && ('assignedProjectIds' in get(userDocPath(request.auth.uid)).data)
+            && (projectId in get(userDocPath(request.auth.uid)).data.assignedProjectIds));
     }
 
     function isInvitedToTender(data) {
@@ -626,6 +628,9 @@ service cloud.firestore {
         && isOptStr(data, 'lga', 120)
         && isOptStr(data, 'location', 240)
         && isOptStr(data, 'description', 2000)
+        && isOptStr(data, 'scopeDeliverables', 2000)
+        && isOptStr(data, 'eligibilityRequirements', 1000)
+        && isOptStr(data, 'linkedProjectId', 128)
         && (!('invitedBidderEmails' in data) || (data.invitedBidderEmails is list && data.invitedBidderEmails.size() <= 50))
         && isOptStr(data, 'recommendedBidId', 128)
         && isOptStr(data, 'awardedBidId', 128)
@@ -639,6 +644,20 @@ service cloud.firestore {
         && isOptStr(data, 'decisionNote', 1000)
         && isOptStr(data, 'createdByName', 160)
         && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidPublicTenant(data) {
+      return data.keys().hasAll(['id', 'name', 'sectorType', 'status'])
+        && data.keys().hasOnly(['id', 'name', 'shortName', 'code', 'sectorType', 'organizationType', 'state', 'status', 'updatedAt'])
+        && isNonEmptyStr(data.id, 64)
+        && isNonEmptyStr(data.name, 160)
+        && data.sectorType in ['GOVERNMENT', 'PRIVATE']
+        && data.status in ['Active', 'Trial', 'Suspended']
+        && isOptStr(data, 'shortName', 40)
+        && isOptStr(data, 'code', 32)
+        && isOptStr(data, 'organizationType', 64)
+        && isOptStr(data, 'state', 80)
         && isOptStr(data, 'updatedAt', 40);
     }
 
@@ -875,7 +894,11 @@ service cloud.firestore {
       allow list: if isPlatformStaff() || (isAdmin() && resource.data.tenantId == myTenantId());
       allow create: if isValidId(userId) && isVerified() && isValidUser(incoming()) && incoming().uid == userId && (
         (isBootstrappedAdmin() && request.auth.uid == userId && incoming().role == 'Administrator' && incoming().platformRole == 'Master Admin') ||
-        (request.auth.uid == userId && incoming().role == 'Site Engineer' && incoming().accountStatus == 'Active' && (!('platformRole' in incoming()) || incoming().platformRole == 'None')) ||
+        (request.auth.uid == userId
+          && incoming().role in ['Site Engineer', 'Subcontractor']
+          && incoming().accountStatus == 'Active'
+          && (!('platformRole' in incoming()) || incoming().platformRole == 'None')
+          && (!('assignedProjectIds' in incoming()) || incoming().assignedProjectIds.size() == 0)) ||
         isMasterAdmin()
       );
       allow update: if isValidId(userId) && isVerified() && isValidUser(incoming()) && (
@@ -912,6 +935,14 @@ service cloud.firestore {
       allow delete: if isValidId(tenantId) && isMasterAdmin();
     }
 
+    // Public non-PII organization directory for external vendor registration & workspace selection
+    match /publicTenants/{tenantId} {
+      allow get: if isValidId(tenantId);
+      allow list: if resource.data.status in ['Active', 'Trial'];
+      allow create, update: if isValidId(tenantId) && isPlatformOpsOrMaster() && isValidPublicTenant(incoming()) && incoming().id == tenantId;
+      allow delete: if isValidId(tenantId) && isMasterAdmin();
+    }
+
     // Team Directory (non-PII, tenant-isolated for non-platform users)
     match /teamDirectory/{userId} {
       allow get: if isValidId(userId) && isVerified() && (isPlatformStaff() || request.auth.uid == userId || docTenantMatches());
@@ -919,7 +950,14 @@ service cloud.firestore {
       allow create: if isValidId(userId) && isVerified() && isValidTeamDir(incoming()) && (
         isMasterAdmin() ||
         (isAdmin() && incoming().tenantId == myTenantId() && (!('platformRole' in incoming()) || incoming().platformRole == 'None')) ||
-        (request.auth.uid == userId && incoming().uid == userId && (isBootstrappedAdmin() || (incoming().role == 'Site Engineer' && (!('platformRole' in incoming()) || incoming().platformRole == 'None'))))
+        (request.auth.uid == userId && incoming().uid == userId && (
+          isBootstrappedAdmin() || (
+            incoming().role in ['Site Engineer', 'Subcontractor']
+            && incoming().accountStatus == 'Active'
+            && (!('platformRole' in incoming()) || incoming().platformRole == 'None')
+            && (!('assignedProjectIds' in incoming()) || incoming().assignedProjectIds.size() == 0)
+          )
+        ))
       );
       allow update: if isValidId(userId) && isVerified() && isValidTeamDir(incoming()) && (
         isMasterAdmin() ||

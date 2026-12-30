@@ -421,6 +421,7 @@ class LaragonMysqlService {
     password: string;
     organisation?: string;
     tenantId?: string;
+    role?: 'Site Engineer' | 'Subcontractor';
   }): Promise<LaragonAuthResult> {
     const result = await this.authRequest('auth/register', {
       method: 'POST',
@@ -431,6 +432,7 @@ class LaragonMysqlService {
         password: payload.password,
         organisation: payload.organisation?.trim() || 'NG3GRIDX Infrastructure Ltd',
         tenantId: payload.tenantId || 'tenant-gov-ng',
+        ...(payload.role ? { role: payload.role } : {}),
       },
     });
     if (result.ok && result.token) {
