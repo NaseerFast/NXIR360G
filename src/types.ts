@@ -53,8 +53,40 @@ export interface Tenant {
   accentColor?: string;
   description: string;
   defaultMapCenter: { longitude: number; latitude: number; zoom: number };
+  billingCycle?: BillingCycle;
+  trialEndsAt?: string;
+  currentPeriodEnd?: string;
+  billingEmail?: string;
+  autoRenew?: boolean;
   isDemo?: boolean;
   createdAt?: string;
+}
+
+export type BillingCycle = 'Monthly' | 'Annual';
+export type BillingInvoiceStatus = 'Paid' | 'Pending' | 'Overdue' | 'Failed' | 'Void';
+export type BillingPaymentChannel = 'Demo Card' | 'Simulated Bank Transfer' | 'Manual Invoice';
+
+export interface BillingInvoice {
+  id: string;
+  tenantId: string;
+  tenantName?: string;
+  invoiceNumber: string;
+  plan: TenantPlan;
+  cycle: BillingCycle;
+  amount: number;
+  currency: 'NGN' | 'USD';
+  status: BillingInvoiceStatus;
+  mode: 'Demo Sandbox';
+  paymentChannel: BillingPaymentChannel;
+  reference: string;
+  billingEmail?: string;
+  notes?: string;
+  issuedAt: string;
+  dueAt: string;
+  paidAt?: string;
+  createdByUid?: string;
+  createdByName?: string;
+  isDemo?: boolean;
 }
 
 export type ProjectStatus =
@@ -523,6 +555,7 @@ export interface ProjectDocument {
   category: string;
   reference: string;
   fileName: string;
+  fileUrl?: string;
   uploadedByName: string;
   uploaderUid?: string;
   uploadDate: string;
@@ -598,6 +631,7 @@ export type PageRoute =
   | 'reports'
   | 'users'
   | 'settings'
+  | 'billing'
   | 'master-admin';
 
 export type DemoSessionStatus = 'active' | 'expired' | 'revoked';
@@ -725,6 +759,7 @@ export interface MilestoneClaim {
   claimAmount: number;
   description: string;
   status: 'Draft' | 'Submitted' | 'Under Valuation' | 'Approved' | 'Paid' | 'Rejected';
+  linkedPaymentCertificateId?: string;
   submittedAt: string;
   updatedAt?: string;
   isDemo?: boolean;

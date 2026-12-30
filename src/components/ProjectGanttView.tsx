@@ -28,9 +28,12 @@ export function ProjectGanttView() {
   );
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [horizonFilter, setHorizonFilter] = useState<'ALL' | 'NEXT_30' | 'QUARTER'>('ALL');
   const [editingActivity, setEditingActivity] = useState<Activity | null>(null);
   const [editActual, setEditActual] = useState('0');
   const [editPlanned, setEditPlanned] = useState('0');
+  const [editStart, setEditStart] = useState('');
+  const [editFinish, setEditFinish] = useState('');
   const [editStatus, setEditStatus] = useState<ActivityVerificationStatus>('Pending Verification');
   const [saving, setSaving] = useState(false);
 
@@ -63,6 +66,13 @@ export function ProjectGanttView() {
 
   const filteredActivities = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const next30End = todayStart + 30 * 86400000;
+    const qMonth = Math.floor(now.getMonth() / 3) * 3;
+    const quarterStart = new Date(now.getFullYear(), qMonth, 1).getTime();
+    const quarterEnd = new Date(now.getFullYear(), qMonth + 3, 0, 23, 59, 59).getTime();
+
     return projectActivities.filter((a) => {
       const actual = Math.max(0, Math.min(100, a.actualProgress));
       const planned = Math.max(0, Math.min(100, a.plannedProgress));
@@ -77,13 +87,24 @@ export function ProjectGanttView() {
       ) {
         return false;
       }
+
+      if (horizonFilter !== 'ALL') {
+        const sMs = parseDayMs(a.plannedStart);
+        const fMs = parseDayMs(a.plannedFinish) ?? sMs;
+        const winStart = horizonFilter === 'NEXT_30' ? todayStart : quarterStart;
+        const winEnd = horizonFilter === 'NEXT_30' ? next30End : quarterEnd;
+        if (sMs !== null && fMs !== null) {
+          if (fMs < winStart || sMs > winEnd) return false;
+        }
+      }
+
       if (!q) return true;
       return (
         a.name.toLowerCase().includes(q) ||
         a.milestoneName.toLowerCase().includes(q)
       );
     });
-  }, [projectActivities, search, statusFilter]);
+  }, [projectActivities, search, statusFilter, horizonFilter]);
 
   const timelineRange = useMemo(() => {
     const timestamps: number[] = [];
@@ -111,6 +132,8 @@ export function ProjectGanttView() {
     setEditingActivity(act);
     setEditActual(String(act.actualProgress));
     setEditPlanned(String(act.plannedProgress));
+    setEditStart((act.plannedStart || '').slice(0, 10));
+    setEditFinish((act.plannedFinish || '').slice(0, 10));
     setEditStatus(act.verificationStatus);
   };
 
@@ -119,6 +142,7 @@ export function ProjectGanttView() {
     if (!editingActivity) return;
     const nextActual = Math.max(0, Math.min(100, Number(editActual) || 0));
     const nextPlanned = Math.max(0, Math.min(100, Number(editPlanned) || 0));
+    const validDates = editStart && editFinish && editFinish >= editStart;
     setSaving(true);
     try {
       if (canManageProjects) {
@@ -126,6 +150,7 @@ export function ProjectGanttView() {
           actualProgress: nextActual,
           plannedProgress: nextPlanned,
           verificationStatus: editStatus,
+          ...(validDates ? { plannedStart: editStart, plannedFinish: editFinish } : {}),
         });
       } else if (activeRole === 'Consultant') {
         await updateActivity(editingActivity.id, {
@@ -225,18 +250,31 @@ export function ProjectGanttView() {
               className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-slate-500"
             />
           </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 px-3 text-xs font-medium bg-white border border-slate-300 rounded-lg cursor-pointer"
-          >
-            <option value="ALL">All Activities ({projectActivities.length})</option>
-            <option value="LAGGING">Lagging (&gt;5% behind)</option>
-            <option value="ON_TRACK">On Track</option>
-            <option value="Verified">Verified</option>
-            <option value="Pending Verification">Pending Verification</option>
-            <option value="Unverified">Unverified</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter activities by timeline horizon"
+              value={horizonFilter}
+              onChange={(e) => setHorizonFilter(e.target.value as 'ALL' | 'NEXT_30' | 'QUARTER')}
+              className="h-9 px-3 text-xs font-medium bg-white border border-slate-300 rounded-lg cursor-pointer"
+            >
+              <option value="ALL">All Dates</option>
+              <option value="NEXT_30">Next 30 Days</option>
+              <option value="QUARTER">Current Quarter</option>
+            </select>
+            <select
+              aria-label="Filter activities by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-9 px-3 text-xs font-medium bg-white border border-slate-300 rounded-lg cursor-pointer"
+            >
+              <option value="ALL">All Activities ({projectActivities.length})</option>
+              <option value="LAGGING">Lagging (&gt;5% behind)</option>
+              <option value="ON_TRACK">On Track</option>
+              <option value="Verified">Verified</option>
+              <option value="Pending Verification">Pending Verification</option>
+              <option value="Unverified">Unverified</option>
+            </select>
+          </div>
         </div>
       )}
 
@@ -393,6 +431,30 @@ export function ProjectGanttView() {
               </div>
             )}
           </div>
+
+          {canManageProjects && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Planned Start</label>
+                <input
+                  type="date"
+                  value={editStart}
+                  onChange={(e) => setEditStart(e.target.value)}
+                  className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Planned Finish</label>
+                <input
+                  type="date"
+                  value={editFinish}
+                  min={editStart || undefined}
+                  onChange={(e) => setEditFinish(e.target.value)}
+                  className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+          )}
 
           {(canManageProjects || activeRole === 'Consultant') && (
             <div>

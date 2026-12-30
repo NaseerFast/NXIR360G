@@ -33,6 +33,9 @@ import {
   UserCheck,
   FileCheck,
   FileSpreadsheet,
+  Bell,
+  CheckCheck,
+  CreditCard,
 } from 'lucide-react';
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AppProvider, useApp } from './context/AppContext';
@@ -77,6 +80,7 @@ import { ProjectGanttView } from './components/ProjectGanttView';
 import { ProjectRiskForecastView } from './components/ProjectRiskForecastView';
 import { DEMO_BANNER_TEXT } from './data/demoSeedData';
 import { MasterAdminView } from './components/MasterAdminView';
+import { BillingView } from './components/BillingView';
 import { platformRoleHasPermission } from './config/permissions';
 
 const NAV_GROUPS: {
@@ -129,6 +133,7 @@ const NAV_GROUPS: {
       { route: 'payments', label: 'Payment Certificates', icon: Receipt },
       { route: 'variations', label: 'Variations', icon: GitBranch },
       { route: 'reports', label: 'Reports', icon: BarChart3 },
+      { route: 'billing', label: 'Plan & Billing', icon: CreditCard },
       { route: 'users', label: 'Users & Roles', icon: Users },
       { route: 'settings', label: 'System Settings', icon: Settings },
     ],
@@ -234,6 +239,10 @@ function WorkspaceShell() {
     offlineQueue,
     fieldReports,
     tenders,
+    complianceDocs,
+    safetyIncidents,
+    milestoneClaims,
+    tenantQuota,
     logout,
     toasts,
     dismissToast,
@@ -270,6 +279,8 @@ function WorkspaceShell() {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [demoTourOpen, setDemoTourOpen] = useState(true);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [readAlertIds, setReadAlertIds] = useState<string[]>([]);
 
   const canSwitchTenant =
     platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch') || isDemoSession;
@@ -314,6 +325,101 @@ function WorkspaceShell() {
   const pendingAwardCount = tenders.filter((t) => t.status === 'Pending Award Approval').length;
   const openTendersCount = tenders.filter((t) => t.status === 'Open for Bids').length;
   const canSubmitFieldReport = hasPermission('fieldReport.submit');
+
+  const operationalAlerts = (() => {
+    const items: Array<{
+      id: string;
+      severity: 'critical' | 'warning' | 'info';
+      title: string;
+      detail: string;
+      route: PageRoute;
+    }> = [];
+
+    if (canAccess('compliance')) {
+      for (const doc of complianceDocs) {
+        if (doc.status === 'Expired') {
+          items.push({
+            id: `comp-exp-${doc.id}`,
+            severity: 'critical',
+            title: `Expired ${doc.docType}: ${doc.contractorName}`,
+            detail: `Ref ${doc.referenceNo} expired ${doc.expiryDate}`,
+            route: 'compliance',
+          });
+        } else if (doc.status === 'Expiring Soon') {
+          items.push({
+            id: `comp-soon-${doc.id}`,
+            severity: 'warning',
+            title: `Expiring ${doc.docType}: ${doc.contractorName}`,
+            detail: `Ref ${doc.referenceNo} due ${doc.expiryDate}`,
+            route: 'compliance',
+          });
+        }
+      }
+    }
+
+    if (canAccess('incidents')) {
+      for (const inc of safetyIncidents) {
+        if (inc.status !== 'Resolved' && (inc.severity === 'Critical' || inc.severity === 'High')) {
+          items.push({
+            id: `hse-${inc.id}`,
+            severity: 'critical',
+            title: `${inc.severity} HSE Incident Open`,
+            detail: inc.description.slice(0, 72),
+            route: 'incidents',
+          });
+        }
+      }
+    }
+
+    if (canAccess('review-queue') && awaitingReviewCount > 0) {
+      items.push({
+        id: `rev-queue-${awaitingReviewCount}`,
+        severity: 'warning',
+        title: `${awaitingReviewCount} Field Report${awaitingReviewCount === 1 ? '' : 's'} Awaiting Review`,
+        detail: 'Pending technical verification or consultant approval',
+        route: 'review-queue',
+      });
+    }
+
+    if (
+      canAccess('tenders') &&
+      (activeRole === 'Executive' || activeRole === 'Administrator' || activeRole === 'Procurement Officer') &&
+      pendingAwardCount > 0
+    ) {
+      items.push({
+        id: `tender-awd-${pendingAwardCount}`,
+        severity: 'info',
+        title: `${pendingAwardCount} Tender Award${pendingAwardCount === 1 ? '' : 's'} Pending`,
+        detail: 'Awaiting executive contract award sign-off',
+        route: 'tenders',
+      });
+    }
+
+    if (
+      canAccess('claims') &&
+      (activeRole === 'Administrator' ||
+        activeRole === 'Project Manager' ||
+        activeRole === 'Quantity Surveyor' ||
+        activeRole === 'Finance')
+    ) {
+      const openClaims = milestoneClaims.filter(
+        (c) => c.status === 'Submitted' || c.status === 'Under Valuation'
+      ).length;
+      if (openClaims > 0) {
+        items.push({
+          id: `claims-open-${openClaims}`,
+          severity: 'info',
+          title: `${openClaims} Milestone Claim${openClaims === 1 ? '' : 's'} Open`,
+          detail: 'Pending QS valuation or payment approval',
+          route: 'claims',
+        });
+      }
+    }
+
+    return items.slice(0, 12);
+  })();
+
+  const unreadAlertsCount = operationalAlerts.filter((a) => !readAlertIds.includes(a.id)).length;
 
   const roleWorkspace = ROLE_WORKSPACES[activeRole];
   const visibleNavGroups = NAV_GROUPS.map((group) => ({
@@ -388,6 +494,8 @@ function WorkspaceShell() {
         return <UsersAdminView />;
       case 'settings':
         return <SystemSettingsView />;
+      case 'billing':
+        return <BillingView />;
       case 'master-admin':
         return <MasterAdminView />;
       default:
@@ -634,6 +742,92 @@ function WorkspaceShell() {
 
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((v) => !v)}
+                aria-label="Open operational notifications"
+                className="relative inline-flex items-center justify-center w-9 h-8 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadAlertsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                    {unreadAlertsCount}
+                  </span>
+                )}
+              </button>
+              {notifOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setNotifOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-xl shadow-lg z-50 overflow-hidden">
+                    <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                      <span className="text-xs font-semibold text-slate-900">
+                        Operational Alerts ({unreadAlertsCount} unread)
+                      </span>
+                      {operationalAlerts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setReadAlertIds(operationalAlerts.map((a) => a.id))}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                      {operationalAlerts.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-slate-500">
+                          All clear — no active compliance, HSE, or approval alerts for your role.
+                        </div>
+                      ) : (
+                        operationalAlerts.map((alert) => {
+                          const isRead = readAlertIds.includes(alert.id);
+                          return (
+                            <button
+                              key={alert.id}
+                              type="button"
+                              onClick={() => {
+                                setReadAlertIds((prev) =>
+                                  prev.includes(alert.id) ? prev : [...prev, alert.id]
+                                );
+                                setNotifOpen(false);
+                                navigate(alert.route);
+                              }}
+                              className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors cursor-pointer flex items-start gap-2.5 ${
+                                isRead ? 'opacity-70' : 'bg-white'
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
+                                  alert.severity === 'critical'
+                                    ? 'bg-red-600'
+                                    : alert.severity === 'warning'
+                                    ? 'bg-amber-500'
+                                    : 'bg-sky-600'
+                                }`}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold text-slate-900 truncate">
+                                  {alert.title}
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                                  {alert.detail}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
             <DatabaseBridgeBadge onClick={() => navigate('settings')} />
             {canAccess('pending-sync') && (
               <button
@@ -668,6 +862,37 @@ function WorkspaceShell() {
           {dataError && (
             <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-4 py-3 text-xs">
               {dataError}
+            </div>
+          )}
+          {!isPlatformUser && route !== 'billing' && (tenantQuota.isSuspended || tenantQuota.trialExpired) && (
+            <div
+              className={`mb-4 rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                tenantQuota.isSuspended
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-950'
+              }`}
+            >
+              <div>
+                <span className="font-semibold">
+                  {tenantQuota.isSuspended
+                    ? `${activeTenant.name} is currently suspended.`
+                    : `${activeTenant.name} 14-day evaluation trial has ended.`}
+                </span>{' '}
+                <span>
+                  {tenantQuota.isSuspended
+                    ? 'New project creation is paused until subscription billing is resolved.'
+                    : 'Choose a paid plan or request a trial extension to keep onboarding sites.'}
+                </span>
+              </div>
+              {canAccess('billing') && (
+                <button
+                  type="button"
+                  onClick={() => navigate('billing')}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer shrink-0 self-start sm:self-auto"
+                >
+                  Open Plan &amp; Billing
+                </button>
+              )}
             </div>
           )}
           {loadingData ? (

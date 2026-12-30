@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  FileCheck,
   FilePlus2,
   Gavel,
   Lock,
@@ -15,11 +16,13 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
-import type { BidStatus, Tender, TenderBid, TenderStatus, TenderVisibility } from '../types';
+import type { BidStatus, ComplianceDocument, Tender, TenderBid, TenderStatus, TenderVisibility } from '../types';
 import { exportToCsv, formatNaira } from '../utils/calculations';
 import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
 
@@ -90,9 +93,12 @@ export function TendersAwardsView() {
   const {
     tenders,
     bids,
+    complianceDocs,
     activeRole,
     profile,
     firebaseUser,
+    authProvider,
+    isOnline,
     hasPermission,
     createTender,
     updateTender,
@@ -131,6 +137,9 @@ export function TendersAwardsView() {
   const [awardModalOpen, setAwardModalOpen] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [aiAnalysisLoading, setAiAnalysisLoading] = useState(false);
+  const [aiAnalysisSummary, setAiAnalysisSummary] = useState<string | null>(null);
+  const [aiAnalysisError, setAiAnalysisError] = useState<string | null>(null);
 
   // New Tender form state
   const [newRef, setNewRef] = useState('');
@@ -251,6 +260,85 @@ export function TendersAwardsView() {
         selectedTender.status === 'Under Evaluation' ||
         selectedTender.status === 'Pending Award Approval')
   );
+
+  useEffect(() => {
+    setAiAnalysisSummary(null);
+    setAiAnalysisError(null);
+  }, [selectedTender?.id]);
+
+  const getBidderComplianceReadiness = (
+    bid: TenderBid
+  ): 'Verified' | 'Expiring Soon' | 'Expired' | 'Declared Only' | 'Missing' => {
+    const bidderLower = bid.bidderName.trim().toLowerCase();
+    const matched: ComplianceDocument[] = complianceDocs.filter(
+      (doc) =>
+        (bid.bidderUid && !bid.bidderUid.startsWith('offline-') && doc.contractorUid === bid.bidderUid) ||
+        doc.contractorName.trim().toLowerCase() === bidderLower
+    );
+    if (matched.some((d) => d.status === 'Expired')) return 'Expired';
+    if (matched.some((d) => d.status === 'Expiring Soon')) return 'Expiring Soon';
+    if (matched.length > 0) return 'Verified';
+    return bid.complianceDeclared ? 'Declared Only' : 'Missing';
+  };
+
+  const handleRunAiAnalysis = async () => {
+    if (!selectedTender || isSubcontractor || bidsAreSealedForInternal) return;
+    setAiAnalysisError(null);
+    if (!isOnline || authProvider !== 'firebase' || !firebaseUser) {
+      setAiAnalysisError(
+        'Sign in with a verified Firebase account while online to run Gemini comparative tender analysis.'
+      );
+      return;
+    }
+    setAiAnalysisLoading(true);
+    try {
+      const token = await firebaseUser.getIdToken();
+      const resp = await fetch('/api/ai/tender-analysis', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          tender: {
+            referenceCode: selectedTender.referenceCode,
+            title: selectedTender.title,
+            estimatedValue: selectedTender.estimatedValue,
+            technicalWeight: selectedTender.technicalWeight,
+            financialWeight: selectedTender.financialWeight,
+            status: selectedTender.status,
+          },
+          bids: selectedTenderBids.map((b) => ({
+            bidderName: b.bidderName,
+            bidAmount: b.bidAmount,
+            deliveryMonths: b.deliveryMonths,
+            technicalScore: b.technicalScore ?? null,
+            financialScore: b.financialScore ?? null,
+            compositeScore: computeWeightedScore(
+              b,
+              selectedTender.technicalWeight,
+              selectedTender.financialWeight
+            ),
+            status: b.status,
+            complianceDeclared: b.complianceDeclared,
+            complianceReadiness: getBidderComplianceReadiness(b),
+            proposalSummary: b.proposalSummary || '',
+          })),
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { summary?: string; error?: string };
+      if (!resp.ok || !data.summary) {
+        throw new Error(data.error || `AI analysis failed (${resp.status})`);
+      }
+      setAiAnalysisSummary(data.summary);
+      notify('success', 'Comparative tender analysis generated.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Comparative analysis failed';
+      setAiAnalysisError(msg);
+    } finally {
+      setAiAnalysisLoading(false);
+    }
+  };
 
   const resetNewTenderForm = () => {
     setNewRef('');
@@ -1014,7 +1102,8 @@ export function TendersAwardsView() {
                 <div className="px-5 py-3 bg-sky-50 border-b border-sky-200 flex items-start gap-2.5 text-xs text-sky-900">
                   <Lock className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Sealed-bid mode active:</strong> Submitted bid amounts remain hidden until you close bidding and start evaluation.
+                    <strong>Sealed-bid mode active ({selectedTenderBids.length} sealed bid{selectedTenderBids.length === 1 ? '' : 's'} received):</strong>{' '}
+                    Submitted bid amounts and commercial proposals remain locked from evaluation views until you close bidding.
                   </span>
                 </div>
               )}
@@ -1030,16 +1119,60 @@ export function TendersAwardsView() {
 
               {/* Bids & Evaluation Matrix */}
               <div className="p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    {isSubcontractor ? 'My Bid Submission' : `Bids & Evaluation Matrix (${selectedTenderBids.length})`}
-                  </h3>
-                  {!isSubcontractor && canScoreNow && (
-                    <span className="text-[11px] text-slate-500">
-                      Ranked by weighted score ({selectedTender.technicalWeight}% Tech / {selectedTender.financialWeight}% Fin)
-                    </span>
-                  )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      {isSubcontractor ? 'My Bid Submission' : `Bids & Evaluation Matrix (${selectedTenderBids.length})`}
+                    </h3>
+                    {!isSubcontractor && canScoreNow && (
+                      <div className="text-[11px] text-slate-500">
+                        Ranked by weighted score ({selectedTender.technicalWeight}% Tech / {selectedTender.financialWeight}% Fin)
+                      </div>
+                    )}
+                  </div>
+                  {!isSubcontractor &&
+                    !bidsAreSealedForInternal &&
+                    selectedTender.status !== 'Draft' &&
+                    selectedTenderBids.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={aiAnalysisLoading}
+                        onClick={() => void handleRunAiAnalysis()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-amber-100 border border-amber-300 hover:bg-amber-200 disabled:opacity-60 rounded-lg cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-amber-800" />
+                        {aiAnalysisLoading ? 'Analyzing Bids...' : 'Run Gemini Comparative Analysis'}
+                      </button>
+                    )}
                 </div>
+
+                {aiAnalysisError && (
+                  <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+                    {aiAnalysisError}
+                  </div>
+                )}
+
+                {aiAnalysisSummary && (
+                  <div className="rounded-xl bg-slate-900 text-slate-100 border border-slate-800 p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Evaluation Committee Comparative Analysis
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAiAnalysisSummary(null)}
+                        className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                        aria-label="Close comparative analysis"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
+                      {aiAnalysisSummary}
+                    </div>
+                  </div>
+                )}
 
                 {selectedTenderBids.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500 space-y-1">
@@ -1083,6 +1216,16 @@ export function TendersAwardsView() {
                         typeof bid.technicalScore !== 'number' &&
                         typeof bid.financialScore !== 'number';
 
+                      const readiness = getBidderComplianceReadiness(bid);
+                      const readinessTone =
+                        readiness === 'Verified'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : readiness === 'Expiring Soon'
+                          ? 'bg-amber-50 border-amber-200 text-amber-800'
+                          : readiness === 'Expired' || readiness === 'Missing'
+                          ? 'bg-red-50 border-red-200 text-red-800'
+                          : 'bg-slate-100 border-slate-200 text-slate-700';
+
                       return (
                         <div
                           key={bid.id}
@@ -1116,6 +1259,13 @@ export function TendersAwardsView() {
                                   )}`}
                                 >
                                   {bid.status}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border ${readinessTone}`}
+                                  title="Statutory compliance vault check (TCC, PENCOM, Insurance, NSITF)"
+                                >
+                                  <FileCheck className="w-3 h-3" />
+                                  {readiness}
                                 </span>
                               </div>
                               <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">

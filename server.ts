@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import { GoogleGenAI } from '@google/genai';
 
 dotenv.config();
 
@@ -361,10 +362,19 @@ async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: Next
   }
 }
 
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
-  app.use(express.json({ limit: '16kb' }));
+  app.use(express.json({ limit: '64kb' }));
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -562,6 +572,152 @@ async function startServer() {
       const msg = err instanceof Error ? err.message : 'Notification dispatch failed';
       console.error('Demo notification error:', msg);
       res.status(500).json({ error: 'Could not dispatch email notification.' });
+    }
+  });
+
+  // Server-side Gemini Executive Risk & Recovery Brief
+  app.post('/api/ai/risk-brief', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = req.firebaseUser;
+    if (!caller) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+    if (!checkRateLimit(`ai_risk:${caller.uid}`, 20, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many AI brief requests. Please wait a few minutes.' });
+      return;
+    }
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini AI is not configured. Add GEMINI_API_KEY in server environment secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const projectName = sanitizeText(body.projectName, 160);
+    if (!projectName) {
+      res.status(400).json({ error: 'projectName is required.' });
+      return;
+    }
+    const contextPayload = {
+      projectName,
+      healthScore: Number(body.healthScore ?? 0),
+      healthLevel: sanitizeText(body.healthLevel, 40),
+      scheduleStatus: sanitizeText(body.scheduleStatus, 40),
+      physicalProgress: Number(body.physicalProgress ?? 0),
+      plannedProgress: Number(body.plannedProgress ?? 0),
+      variance: Number(body.variance ?? 0),
+      openHighRisks: Array.isArray(body.highRisks)
+        ? body.highRisks.slice(0, 8).map((r) => sanitizeText(JSON.stringify(r), 220))
+        : [],
+      criticalIssues: Array.isArray(body.criticalIssues)
+        ? body.criticalIssues.slice(0, 8).map((i) => sanitizeText(JSON.stringify(i), 220))
+        : [],
+      overdueInspections: Number(body.overdueInspections ?? 0),
+      openSafetyIncidents: Number(body.openSafetyIncidents ?? 0),
+    };
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction:
+          'You are a Principal Infrastructure Programme Director and Risk Analyst for public/private capital works in Nigeria. Write concise, factual, executive briefings grounded strictly in the provided metrics without inventing figures or contractors. Output 3 short plain-text sections: (1) Executive Risk Posture, (2) Immediate Schedule & HSE Recovery Actions (3 bullets), and (3) Commercial/Governance Watchpoint.',
+        input: `Analyze this project telemetry and draft an executive recovery brief:\n${JSON.stringify(contextPayload, null, 2)}`,
+        store: false,
+      });
+      const summary = (interaction.output_text || '').trim();
+      if (!summary) {
+        res.status(502).json({ error: 'Gemini returned an empty response.' });
+        return;
+      }
+      res.json({ ok: true, summary });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI generation failed';
+      console.error('Gemini risk-brief error:', msg);
+      res.status(502).json({ error: `AI service error: ${msg}` });
+    }
+  });
+
+  // Server-side Gemini Comparative Tender Analysis (unsealed tenders only; internal evaluators)
+  app.post('/api/ai/tender-analysis', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = req.firebaseUser;
+    if (!caller) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+    if (caller.role === 'Subcontractor') {
+      res.status(403).json({ error: 'Bidders cannot run internal comparative tender analysis.' });
+      return;
+    }
+    if (!checkRateLimit(`ai_tender:${caller.uid}`, 20, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many AI tender analysis requests. Please wait a few minutes.' });
+      return;
+    }
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini AI is not configured. Add GEMINI_API_KEY in server environment secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const tender = (body.tender && typeof body.tender === 'object' ? body.tender : {}) as Record<string, unknown>;
+    const tenderStatus = sanitizeText(tender.status, 40);
+    const unsealedStatuses = ['Closed', 'Under Evaluation', 'Pending Award Approval', 'Awarded', 'Cancelled'];
+    if (!unsealedStatuses.includes(tenderStatus)) {
+      res.status(403).json({ error: 'Comparative analysis is locked until the tender is closed and unsealed.' });
+      return;
+    }
+    const bidsRaw = Array.isArray(body.bids) ? body.bids.slice(0, 15) : [];
+    if (bidsRaw.length === 0) {
+      res.status(400).json({ error: 'At least one unsealed bid is required for analysis.' });
+      return;
+    }
+
+    const evaluationPacket = {
+      referenceCode: sanitizeText(tender.referenceCode, 64),
+      title: sanitizeText(tender.title, 180),
+      estimatedValueNgn: Number(tender.estimatedValue ?? 0),
+      technicalWeightPct: Number(tender.technicalWeight ?? 60),
+      financialWeightPct: Number(tender.financialWeight ?? 40),
+      status: tenderStatus,
+      bids: bidsRaw.map((b) => {
+        const rec = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
+        return {
+          bidderName: sanitizeText(rec.bidderName, 140),
+          bidAmountNgn: Number(rec.bidAmount ?? 0),
+          deliveryMonths: Number(rec.deliveryMonths ?? 0),
+          technicalScore: rec.technicalScore ?? null,
+          financialScore: rec.financialScore ?? null,
+          compositeScore: rec.compositeScore ?? null,
+          status: sanitizeText(rec.status, 32),
+          complianceDeclared: Boolean(rec.complianceDeclared),
+          complianceReadiness: sanitizeText(rec.complianceReadiness, 40),
+          proposalSummary: sanitizeText(rec.proposalSummary, 300),
+        };
+      }),
+    };
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction:
+          'You are a Senior Public Procurement & Quantity Surveying Advisor auditing sealed construction bids under Bureau of Public Procurement (BPP) principles. Compare value-for-money, variance vs engineer estimate, delivery duration realism, statutory compliance readiness, and technical vs financial weighting. Never invent scores or bidders not in the packet. Provide 3 concise plain-text sections: (1) Comparative Value & Technical Standing, (2) Risk & Compliance Flags, and (3) Evaluation Committee Consideration.',
+        input: `Evaluate this unsealed tender packet:\n${JSON.stringify(evaluationPacket, null, 2)}`,
+        store: false,
+      });
+      const summary = (interaction.output_text || '').trim();
+      if (!summary) {
+        res.status(502).json({ error: 'Gemini returned an empty response.' });
+        return;
+      }
+      res.json({ ok: true, summary });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI analysis failed';
+      console.error('Gemini tender-analysis error:', msg);
+      res.status(502).json({ error: `AI service error: ${msg}` });
     }
   });
 

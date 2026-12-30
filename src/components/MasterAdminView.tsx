@@ -19,6 +19,9 @@ import {
   CheckCircle2,
   Trash2,
   Timer,
+  CreditCard,
+  Clock3,
+  Receipt,
 } from 'lucide-react';
 import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
 import { subscribePendingDemoRequestCount } from '../services/demoAccessService';
@@ -29,7 +32,10 @@ import {
   PLATFORM_ROLE_META,
   platformRoleHasPermission,
 } from '../config/permissions';
+import { computeMonthlyEquivalentNgn, computePlanPrice } from '../config/billingPlans';
 import type {
+  BillingCycle,
+  BillingInvoiceStatus,
   OrganizationType,
   PlatformRole,
   Tenant,
@@ -98,12 +104,17 @@ export function MasterAdminView() {
     allTeamDirectory,
     allUsersAdminList,
     allAuditLogs,
+    allBillingInvoices,
     activePlatformRole,
     isMasterAdmin,
     createTenant,
     updateTenant,
     deleteTenant,
     updateUserPlatformRole,
+    updateBillingInvoiceStatus,
+    extendTenantTrial,
+    issueManualBillingInvoice,
+    setTenantSubscriptionStatus,
     authProvider,
     navigate,
     notify,
@@ -112,22 +123,46 @@ export function MasterAdminView() {
 
   const canViewCrossTenant = platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch');
   const canManageDemos = platformRoleHasPermission(activePlatformRole, 'platform.demo.manage');
+  const canManageBilling = platformRoleHasPermission(activePlatformRole, 'platform.billing.manage');
   const canCreateOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.create');
   const canEditOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.edit');
   const canDeleteOrg = platformRoleHasPermission(activePlatformRole, 'platform.tenants.delete');
   const canManageStaff = platformRoleHasPermission(activePlatformRole, 'platform.staff.manage');
   const canSwitch = canViewCrossTenant;
 
-  const [tab, setTab] = useState<'orgs' | 'staff' | 'overview' | 'demo-access'>(
-    canViewCrossTenant ? 'orgs' : 'demo-access'
-  );
+  const defaultTab: 'orgs' | 'staff' | 'overview' | 'billing' | 'demo-access' = canViewCrossTenant
+    ? 'orgs'
+    : canManageBilling
+    ? 'billing'
+    : 'demo-access';
+  const [tab, setTab] = useState<'orgs' | 'staff' | 'overview' | 'billing' | 'demo-access'>(defaultTab);
   const [pendingDemoRequests, setPendingDemoRequests] = useState(0);
+  const [invoiceFilter, setInvoiceFilter] = useState<'ALL' | BillingInvoiceStatus>('ALL');
+  const [manualInvoiceOpen, setManualInvoiceOpen] = useState(false);
+  const [manualInvForm, setManualInvForm] = useState<{
+    tenantId: string;
+    plan: TenantPlan;
+    cycle: BillingCycle;
+    notes: string;
+  }>({
+    tenantId: GOV_TENANT_ID,
+    plan: 'Growth',
+    cycle: 'Annual',
+    notes: '',
+  });
+  const [issuingInvoice, setIssuingInvoice] = useState(false);
 
   useEffect(() => {
-    if (!canViewCrossTenant && tab !== 'demo-access') {
-      setTab('demo-access');
+    const allowed =
+      (tab === 'orgs' && canViewCrossTenant) ||
+      (tab === 'staff' && canViewCrossTenant) ||
+      (tab === 'overview' && canViewCrossTenant) ||
+      (tab === 'billing' && canManageBilling) ||
+      (tab === 'demo-access' && canManageDemos);
+    if (!allowed) {
+      setTab(defaultTab);
     }
-  }, [canViewCrossTenant, tab]);
+  }, [tab, canViewCrossTenant, canManageBilling, canManageDemos, defaultTab]);
 
   useEffect(() => {
     if (authProvider !== 'firebase') {
@@ -261,6 +296,62 @@ export function MasterAdminView() {
     });
   }, [allUsersAdminList]);
 
+  const billingSummary = useMemo(() => {
+    const activePayingTenants = tenants.filter(
+      (t) => (t.status || 'Active') === 'Active' && (t.plan || 'Growth') !== 'Trial'
+    );
+    const mrr = activePayingTenants.reduce(
+      (sum, t) => sum + computeMonthlyEquivalentNgn(t.plan, t.billingCycle || 'Annual'),
+      0
+    );
+    const arr = mrr * 12;
+    const pendingInvoices = allBillingInvoices.filter(
+      (i) => i.status === 'Pending' || i.status === 'Overdue'
+    );
+    const pendingBalance = pendingInvoices.reduce((sum, i) => sum + i.amount, 0);
+    const trialCount = tenants.filter((t) => t.status === 'Trial' || t.plan === 'Trial').length;
+    const suspendedCount = tenants.filter((t) => t.status === 'Suspended').length;
+    return {
+      mrr,
+      arr,
+      pendingCount: pendingInvoices.length,
+      pendingBalance,
+      activePaidCount: activePayingTenants.length,
+      trialCount,
+      suspendedCount,
+    };
+  }, [tenants, allBillingInvoices]);
+
+  const filteredBillingInvoices = useMemo(() => {
+    if (invoiceFilter === 'ALL') return allBillingInvoices;
+    return allBillingInvoices.filter((i) => i.status === invoiceFilter);
+  }, [allBillingInvoices, invoiceFilter]);
+
+  const openManualInvoiceFor = (t?: Tenant) => {
+    const target = t || tenants[0];
+    if (!target) return;
+    setManualInvForm({
+      tenantId: target.id,
+      plan: target.plan && target.plan !== 'Trial' ? target.plan : 'Growth',
+      cycle: target.billingCycle || 'Annual',
+      notes: '',
+    });
+    setManualInvoiceOpen(true);
+  };
+
+  const handleIssueManualInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIssuingInvoice(true);
+    try {
+      const created = await issueManualBillingInvoice(manualInvForm);
+      if (created) {
+        setManualInvoiceOpen(false);
+      }
+    } finally {
+      setIssuingInvoice(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -343,6 +434,23 @@ export function MasterAdminView() {
               Cross-Tenant Overview
             </button>
           </>
+        )}
+        {canManageBilling && (
+          <button
+            type="button"
+            onClick={() => setTab('billing')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+              tab === 'billing' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            Billing &amp; Subscriptions
+            {billingSummary.pendingCount > 0 && (
+              <span className="font-mono text-[10px] font-bold bg-amber-600 text-white px-1.5 py-0.5 rounded">
+                {billingSummary.pendingCount}
+              </span>
+            )}
+          </button>
         )}
         {canManageDemos && (
           <button
@@ -645,7 +753,267 @@ export function MasterAdminView() {
         </div>
       )}
 
-      {/* Tab 4: 60-Minute Demo Access Management */}
+      {/* Tab 4: Billing & Subscriptions Control Plane */}
+      {tab === 'billing' && canManageBilling && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <KpiCard
+              label="Simulated Demo MRR"
+              value={formatNaira(billingSummary.mrr, true)}
+              subtext="Monthly recurring equivalent from Active orgs"
+            />
+            <KpiCard
+              label="Annualized Run Rate (ARR)"
+              value={formatNaira(billingSummary.arr, true)}
+              subtext="Demo Sandbox SaaS run rate"
+            />
+            <KpiCard
+              label="Pending / Overdue Invoices"
+              value={formatNaira(billingSummary.pendingBalance, true)}
+              subtext={`${billingSummary.pendingCount} awaiting confirmation or collection`}
+              tone={billingSummary.pendingCount > 0 ? 'amber' : 'neutral'}
+            />
+            <KpiCard
+              label="Subscription Mix"
+              value={`${billingSummary.activePaidCount} Paid`}
+              subtext={`${billingSummary.trialCount} trial · ${billingSummary.suspendedCount} suspended`}
+              tone={billingSummary.suspendedCount > 0 ? 'red' : 'emerald'}
+            />
+          </div>
+
+          {/* Organization Subscriptions & Trial Controls */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Organization Subscriptions &amp; Quotas</h3>
+                <p className="text-xs text-slate-500">
+                  Extend trial windows, issue manual invoices, or suspend/reactivate workspaces.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openManualInvoiceFor()}
+                className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer self-start sm:self-auto"
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                Issue Manual Invoice
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px] text-xs text-left">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                    <th className="py-2.5 px-4">Organization</th>
+                    <th className="py-2.5 px-3">Plan / Cycle</th>
+                    <th className="py-2.5 px-3">Seat &amp; Project Usage</th>
+                    <th className="py-2.5 px-3">Renewal / Trial End</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-4 text-right">Billing Controls</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {tenantMetrics.map(({ tenant, projectCount, memberCount }) => {
+                    const maxSeats = tenant.maxUsers ?? 50;
+                    const maxProj = tenant.maxProjects ?? 25;
+                    const tStatus = tenant.status || 'Active';
+                    const isTrial = tStatus === 'Trial' || tenant.plan === 'Trial';
+                    return (
+                      <tr key={tenant.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-slate-900">{tenant.name}</div>
+                          <div className="font-mono text-[11px] text-slate-500">
+                            {tenant.code} · {tenant.billingEmail || tenant.primaryContactEmail || 'no billing email'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-medium text-slate-900">{tenant.plan || 'Growth'}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {tenant.billingCycle || 'Annual'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 font-mono tabular-nums text-slate-700">
+                          <div>{memberCount} / {maxSeats} seats</div>
+                          <div>{projectCount} / {maxProj} projects</div>
+                        </td>
+                        <td className="py-3 px-3 font-mono tabular-nums text-slate-600">
+                          {isTrial
+                            ? `Trial ends ${tenant.trialEndsAt || 'in 14d'}`
+                            : tenant.currentPeriodEnd
+                            ? `Renews ${tenant.currentPeriodEnd}`
+                            : 'Active period'}
+                        </td>
+                        <td className="py-3 px-3">
+                          <StatusTag label={tStatus} />
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {isTrial && (
+                              <button
+                                type="button"
+                                onClick={() => void extendTenantTrial(tenant.id, 14)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+                              >
+                                <Clock3 className="w-3 h-3" />
+                                +14d Trial
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openManualInvoiceFor(tenant)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+                            >
+                              Invoice
+                            </button>
+                            {tenant.id !== GOV_TENANT_ID && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void setTenantSubscriptionStatus(
+                                    tenant.id,
+                                    tStatus === 'Suspended' ? 'Active' : 'Suspended'
+                                  )
+                                }
+                                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md cursor-pointer ${
+                                  tStatus === 'Suspended'
+                                    ? 'text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100'
+                                    : 'text-red-800 bg-red-50 border border-red-200 hover:bg-red-100'
+                                }`}
+                              >
+                                {tStatus === 'Suspended' ? 'Reactivate' : 'Suspend'}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Cross-Tenant Invoice Queue */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Cross-Tenant Demo Invoice Queue</h3>
+                <p className="text-xs text-slate-500">
+                  Confirm simulated bank transfers or mark overdue invoices paid to automatically activate client plans.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
+                {(['ALL', 'Pending', 'Overdue', 'Paid', 'Failed', 'Void'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setInvoiceFilter(st)}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-md cursor-pointer ${
+                      invoiceFilter === st
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st === 'ALL' ? 'All' : st}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px] text-xs text-left">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                    <th className="py-2.5 px-4">Invoice</th>
+                    <th className="py-2.5 px-3">Organization</th>
+                    <th className="py-2.5 px-3">Plan / Cycle</th>
+                    <th className="py-2.5 px-3">Channel &amp; Ref</th>
+                    <th className="py-2.5 px-3 text-right">Amount</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-4 text-right">Settlement Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filteredBillingInvoices.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-500">
+                        No invoices match the selected filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredBillingInvoices.map((inv) => {
+                      const org = tenants.find((t) => t.id === inv.tenantId);
+                      return (
+                        <tr key={inv.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4 font-mono">
+                            <div className="font-semibold text-slate-900">{inv.invoiceNumber}</div>
+                            <div className="text-[11px] text-slate-400">{inv.issuedAt}</div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-medium text-slate-900">
+                              {inv.tenantName || org?.name || inv.tenantId}
+                            </div>
+                            <div className="text-[11px] text-slate-500">{inv.billingEmail || ''}</div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-medium text-slate-900">{inv.plan}</div>
+                            <div className="text-[11px] text-slate-500">{inv.cycle}</div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="text-slate-700">{inv.paymentChannel}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{inv.reference}</div>
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                            {formatNaira(inv.amount)}
+                          </td>
+                          <td className="py-3 px-3">
+                            <StatusTag label={inv.status} />
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {(inv.status === 'Pending' ||
+                                inv.status === 'Overdue' ||
+                                inv.status === 'Failed') && (
+                                <button
+                                  type="button"
+                                  onClick={() => void updateBillingInvoiceStatus(inv.id, 'Paid')}
+                                  className="px-2.5 py-1 text-[11px] font-semibold text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
+                                >
+                                  Mark Paid &amp; Activate
+                                </button>
+                              )}
+                              {inv.status === 'Pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void updateBillingInvoiceStatus(inv.id, 'Overdue')}
+                                  className="px-2 py-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-md hover:bg-amber-100 cursor-pointer"
+                                >
+                                  Overdue
+                                </button>
+                              )}
+                              {(inv.status === 'Pending' ||
+                                inv.status === 'Overdue' ||
+                                inv.status === 'Failed') && (
+                                <button
+                                  type="button"
+                                  onClick={() => void updateBillingInvoiceStatus(inv.id, 'Void')}
+                                  className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+                                >
+                                  Void
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 5: 60-Minute Demo Access Management */}
       {tab === 'demo-access' && canManageDemos && <DemoAccessManagementPanel />}
 
       {/* Create / Edit Organization Modal */}
@@ -869,6 +1237,95 @@ export function MasterAdminView() {
           setConfirmDeleteTenant(null);
         }}
       />
+
+      <Modal
+        open={manualInvoiceOpen}
+        title="Issue Manual Demo Invoice"
+        subtitle="Create a pending invoice for an organization. Marking it paid activates the selected plan and quotas."
+        onClose={() => setManualInvoiceOpen(false)}
+      >
+        <form onSubmit={handleIssueManualInvoice} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Organization</label>
+            <select
+              value={manualInvForm.tenantId}
+              onChange={(e) => setManualInvForm((f) => ({ ...f, tenantId: e.target.value }))}
+              className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg"
+            >
+              {tenants.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({t.code})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Target Plan</label>
+              <select
+                value={manualInvForm.plan}
+                onChange={(e) =>
+                  setManualInvForm((f) => ({ ...f, plan: e.target.value as TenantPlan }))
+                }
+                className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                {PLANS.filter((p) => p !== 'Trial').map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Billing Cycle</label>
+              <select
+                value={manualInvForm.cycle}
+                onChange={(e) =>
+                  setManualInvForm((f) => ({ ...f, cycle: e.target.value as BillingCycle }))
+                }
+                className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="Monthly">Monthly</option>
+                <option value="Annual">Annual</option>
+              </select>
+            </div>
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 flex items-center justify-between text-xs">
+            <span className="text-slate-600">Calculated Invoice Total</span>
+            <span className="font-mono font-bold tabular-nums text-slate-900">
+              {formatNaira(computePlanPrice(manualInvForm.plan, manualInvForm.cycle))}
+            </span>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Invoice Notes / Purchase Order Reference
+            </label>
+            <textarea
+              rows={2}
+              value={manualInvForm.notes}
+              onChange={(e) => setManualInvForm((f) => ({ ...f, notes: e.target.value }))}
+              placeholder="e.g. Annual enterprise renewal PO-2026-041"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={() => setManualInvoiceOpen(false)}
+              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={issuingInvoice}
+              className="px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+            >
+              {issuingInvoice ? 'Issuing...' : 'Issue Invoice'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

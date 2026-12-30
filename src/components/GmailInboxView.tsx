@@ -17,7 +17,7 @@ import {
 import { GoogleAuthProvider, signInWithPopup, getAuth } from 'firebase/auth';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
-import { EmptyState, KpiCard, Modal, PageHeader, StatusTag } from './ui/Primitives';
+import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader, StatusTag } from './ui/Primitives';
 
 interface GmailMessageSummary {
   id: string;
@@ -36,11 +36,16 @@ const GMAIL_SCOPES = [
 ];
 
 export function GmailInboxView() {
-  const { profile, notify } = useApp();
+  const {
+    profile,
+    notify,
+    workspaceAccessToken,
+    workspaceUserEmail,
+    setWorkspaceSession,
+    clearWorkspaceSession,
+  } = useApp();
   const { terms } = useTenant();
 
-  const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [googleUserEmail, setGoogleUserEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<GmailMessageSummary[]>([]);
   const [selectedMsg, setSelectedMsg] = useState<any | null>(null);
@@ -53,6 +58,10 @@ export function GmailInboxView() {
   const [subject, setSubject] = useState('');
   const [bodyText, setBodyText] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendConfirmOpen, setSendConfirmOpen] = useState(false);
+
+  const accessToken = workspaceAccessToken;
+  const googleUserEmail = workspaceUserEmail;
 
   const handleGoogleWorkspaceSignIn = async () => {
     setLoading(true);
@@ -68,8 +77,7 @@ export function GmailInboxView() {
       if (!credential?.accessToken) {
         throw new Error('Failed to retrieve Google OAuth access token.');
       }
-      setAccessToken(credential.accessToken);
-      setGoogleUserEmail(result.user.email || profile?.email || 'User');
+      setWorkspaceSession(credential.accessToken, result.user.email || profile?.email || 'User');
       notify('success', 'Connected to Gmail successfully.');
       await fetchInbox(credential.accessToken);
     } catch (err: any) {
@@ -89,7 +97,7 @@ export function GmailInboxView() {
       });
       if (!res.ok) {
         if (res.status === 401) {
-          setAccessToken(null);
+          clearWorkspaceSession();
           throw new Error('Session expired or unauthorized. Please reconnect your Google account.');
         }
         throw new Error(`Failed to fetch Gmail messages (${res.status})`);
@@ -132,6 +140,13 @@ export function GmailInboxView() {
     }
   };
 
+  useEffect(() => {
+    if (workspaceAccessToken && messages.length === 0) {
+      void fetchInbox(workspaceAccessToken);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceAccessToken]);
+
   const loadMessageDetails = async (id: string) => {
     if (!accessToken) return;
     setLoading(true);
@@ -170,19 +185,19 @@ export function GmailInboxView() {
   };
 
   // MANDATORY USER CONFIRMATION before sending email on behalf of user
-  const handleSendEmail = async (e: React.FormEvent) => {
+  const handleSendEmail = (e: React.FormEvent) => {
     e.preventDefault();
     if (!accessToken) return;
     if (!recipient.trim() || !subject.trim() || !bodyText.trim()) {
       notify('error', 'Please fill in recipient, subject, and message body.');
       return;
     }
+    setSendConfirmOpen(true);
+  };
 
-    const confirmed = window.confirm(
-      `Send email to "${recipient.trim()}" with subject "${subject.trim()}" using your connected Gmail account?`
-    );
-    if (!confirmed) return;
-
+  const executeSendEmail = async () => {
+    if (!accessToken) return;
+    setSendConfirmOpen(false);
     setSending(true);
     try {
       const emailLines = [
@@ -483,6 +498,15 @@ export function GmailInboxView() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={sendConfirmOpen}
+        title="Confirm Outbound Gmail Message"
+        message={`Send email to "${recipient.trim()}" with subject "${subject.trim()}" using your connected Gmail account (${googleUserEmail || profile?.email})?`}
+        confirmLabel="Send Email"
+        onCancel={() => setSendConfirmOpen(false)}
+        onConfirm={() => void executeSendEmail()}
+      />
     </div>
   );
 }

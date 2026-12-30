@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CalendarRange, TrendingUp } from 'lucide-react';
+import { CalendarRange, Check, Copy, Sparkles, TrendingUp, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { computeProjectMetrics, formatNaira } from '../utils/calculations';
 import { EmptyState, KpiCard, PageHeader, StatusTag } from './ui/Primitives';
@@ -13,10 +13,15 @@ export function ProjectRiskForecastView() {
     issues,
     risks,
     inspections,
+    safetyIncidents,
     payments,
     variations,
     settings,
     selectedProjectId: contextProjectId,
+    firebaseUser,
+    authProvider,
+    isOnline,
+    notify,
     navigate,
   } = useApp();
 
@@ -25,6 +30,10 @@ export function ProjectRiskForecastView() {
       ? contextProjectId
       : projects[0]?.id || ''
   );
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!projects.length) return;
@@ -36,6 +45,12 @@ export function ProjectRiskForecastView() {
       setSelectedProjectId(projects[0].id);
     }
   }, [projects, contextProjectId, selectedProjectId]);
+
+  useEffect(() => {
+    setAiSummary(null);
+    setAiError(null);
+    setCopied(false);
+  }, [selectedProjectId]);
 
   const portfolioForecasts = useMemo(() => {
     return projects
@@ -70,6 +85,63 @@ export function ProjectRiskForecastView() {
   const isLagging = Boolean(metrics && metrics.variance < 0);
   const estimatedSlipDays = selectedRow?.slipDays ?? 0;
   const burnRateExposure = selectedRow?.burnExposure ?? 0;
+
+  const handleGenerateAiBrief = async () => {
+    if (!currentProject || !metrics) return;
+    setAiError(null);
+    if (!isOnline || authProvider !== 'firebase' || !firebaseUser) {
+      setAiError('Sign in with a verified Firebase account while online to generate a server-side Gemini executive brief.');
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const token = await firebaseUser.getIdToken();
+      const projRisks = risks
+        .filter((r) => r.projectId === currentProject.id && r.status !== 'Closed')
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 6)
+        .map((r) => ({ category: r.category, score: r.score, mitigation: r.mitigation }));
+      const projCriticalIssues = issues
+        .filter((i) => i.projectId === currentProject.id && i.status !== 'Closed')
+        .slice(0, 6)
+        .map((i) => ({ priority: i.priority, description: i.description, status: i.status }));
+      const openSafetyIncidents = safetyIncidents.filter(
+        (inc) => inc.projectId === currentProject.id && inc.status !== 'Resolved'
+      ).length;
+
+      const resp = await fetch('/api/ai/risk-brief', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          projectName: currentProject.name,
+          healthScore: metrics.healthScore,
+          healthLevel: metrics.healthLevel,
+          scheduleStatus: metrics.scheduleStatus,
+          physicalProgress: metrics.physicalProgress,
+          plannedProgress: metrics.plannedProgress,
+          variance: metrics.variance,
+          highRisks: projRisks,
+          criticalIssues: projCriticalIssues,
+          overdueInspections: metrics.overdueIssuesCount,
+          openSafetyIncidents,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { summary?: string; error?: string };
+      if (!resp.ok || !data.summary) {
+        throw new Error(data.error || `AI request failed (${resp.status})`);
+      }
+      setAiSummary(data.summary);
+      notify('success', 'Executive risk brief generated.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to generate risk brief';
+      setAiError(msg);
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   if (!projects.length) {
     return (
@@ -154,15 +226,28 @@ export function ProjectRiskForecastView() {
             <TrendingUp className="w-4 h-4" />
             Schedule & Delivery Risk Outlook
           </div>
-          {currentProject && (
-            <button
-              type="button"
-              onClick={() => navigate('project-details', { projectId: currentProject.id })}
-              className="text-xs font-medium text-slate-300 hover:text-white underline cursor-pointer"
-            >
-              Open Project Dossier
-            </button>
-          )}
+          <div className="flex items-center gap-3 flex-wrap">
+            {currentProject && (
+              <button
+                type="button"
+                disabled={aiLoading}
+                onClick={() => void handleGenerateAiBrief()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-amber-400 hover:bg-amber-300 disabled:opacity-60 rounded-lg cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {aiLoading ? 'Synthesizing Brief...' : 'Generate Gemini Executive Risk Brief'}
+              </button>
+            )}
+            {currentProject && (
+              <button
+                type="button"
+                onClick={() => navigate('project-details', { projectId: currentProject.id })}
+                className="text-xs font-medium text-slate-300 hover:text-white underline cursor-pointer"
+              >
+                Open Project Dossier
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="space-y-2 text-xs text-slate-300 leading-relaxed tabular-nums">
@@ -188,6 +273,48 @@ export function ProjectRiskForecastView() {
             </li>
           </ul>
         </div>
+
+        {aiError && (
+          <div className="rounded-lg bg-amber-950/60 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200">
+            {aiError}
+          </div>
+        )}
+
+        {aiSummary && (
+          <div className="rounded-lg bg-slate-800/80 border border-slate-700 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                <Sparkles className="w-3.5 h-3.5" />
+                Executive Recovery Brief
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(aiSummary);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-slate-200 bg-slate-700 hover:bg-slate-600 rounded cursor-pointer"
+                >
+                  {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiSummary(null)}
+                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                  aria-label="Dismiss executive risk brief"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="text-xs text-slate-100 whitespace-pre-wrap leading-relaxed">
+              {aiSummary}
+            </div>
+          </div>
+        )}
       </div>
 
       {metrics && (

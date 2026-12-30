@@ -26,6 +26,19 @@
             "Procurement Officer"
           ]
         },
+        "platformRole": {
+          "type": "string",
+          "enum": [
+            "None",
+            "Master Admin",
+            "Platform Operations",
+            "Platform Support",
+            "Platform Billing",
+            "Platform Auditor",
+            "Sales / Demo Manager"
+          ]
+        },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "organisation": { "type": "string", "maxLength": 160 },
         "accountStatus": { "type": "string", "enum": ["Active", "Suspended", "Pending"] },
         "assignedProjectIds": { "type": "array" },
@@ -35,14 +48,44 @@
       },
       "required": ["uid", "name", "email", "role", "accountStatus"]
     },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Multi-tenant organization workspace configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 160 },
+        "shortName": { "type": "string", "maxLength": 40 },
+        "code": { "type": "string", "maxLength": 32 },
+        "sectorType": { "type": "string", "enum": ["GOVERNMENT", "PRIVATE"] },
+        "organizationType": { "type": "string", "maxLength": 64 },
+        "plan": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "maxLength": 32 },
+        "state": { "type": "string", "maxLength": 80 },
+        "primaryContactName": { "type": "string", "maxLength": 160 },
+        "primaryContactEmail": { "type": "string", "maxLength": 200 },
+        "maxUsers": { "type": "number" },
+        "maxProjects": { "type": "number" },
+        "accentColor": { "type": "string", "maxLength": 16 },
+        "description": { "type": "string", "maxLength": 400 },
+        "billingCycle": { "type": "string", "enum": ["Monthly", "Annual"] },
+        "trialEndsAt": { "type": "string", "maxLength": 32 },
+        "currentPeriodEnd": { "type": "string", "maxLength": 32 },
+        "billingEmail": { "type": "string", "maxLength": 200 },
+        "autoRenew": { "type": "boolean" }
+      },
+      "required": ["id", "name", "sectorType"]
+    },
     "TeamDirectoryEntry": {
       "title": "TeamDirectoryEntry",
       "description": "Non-PII directory entry for team assignments",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "maxLength": 160 },
         "role": { "type": "string", "maxLength": 64 },
+        "platformRole": { "type": "string", "maxLength": 64 },
         "organisation": { "type": "string", "maxLength": 160 },
         "accountStatus": { "type": "string", "maxLength": 32 },
         "assignedProjectIds": { "type": "array" }
@@ -294,6 +337,7 @@
         "category": { "type": "string", "maxLength": 80 },
         "reference": { "type": "string", "maxLength": 80 },
         "fileName": { "type": "string", "maxLength": 180 },
+        "fileUrl": { "type": "string", "maxLength": 500 },
         "uploadedByName": { "type": "string", "maxLength": 160 },
         "uploadDate": { "type": "string", "maxLength": 32 }
       },
@@ -551,15 +595,45 @@
         "claimAmount": { "type": "number" },
         "description": { "type": "string", "maxLength": 1000 },
         "status": { "type": "string", "enum": ["Draft", "Submitted", "Under Valuation", "Approved", "Paid", "Rejected"] },
+        "linkedPaymentCertificateId": { "type": "string", "maxLength": 128 },
         "submittedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "isDemo": { "type": "boolean" }
       },
       "required": ["projectId", "claimantName", "claimantUid", "claimAmount", "description", "status", "submittedAt"]
+    },
+    "BillingInvoice": {
+      "title": "BillingInvoice",
+      "description": "Demo SaaS subscription invoice and payment simulation ledger entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "tenantName": { "type": "string", "maxLength": 160 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "plan": { "type": "string", "enum": ["Trial", "Starter", "Growth", "Enterprise", "Government"] },
+        "cycle": { "type": "string", "enum": ["Monthly", "Annual"] },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["NGN", "USD"] },
+        "status": { "type": "string", "enum": ["Paid", "Pending", "Overdue", "Failed", "Void"] },
+        "mode": { "type": "string", "enum": ["Demo Sandbox"] },
+        "paymentChannel": { "type": "string", "enum": ["Demo Card", "Simulated Bank Transfer", "Manual Invoice"] },
+        "reference": { "type": "string", "maxLength": 80 },
+        "billingEmail": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "issuedAt": { "type": "string", "maxLength": 40 },
+        "dueAt": { "type": "string", "maxLength": 40 },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 160 },
+        "isDemo": { "type": "boolean" }
+      },
+      "required": ["id", "tenantId", "invoiceNumber", "plan", "cycle", "amount", "currency", "status", "mode", "paymentChannel", "reference", "issuedAt", "dueAt"]
     }
   },
   "firestore": {
     "/users/{userId}": { "schema": { "$ref": "#/entities/User" }, "description": "User profiles containing email PII" },
+    "/tenants/{tenantId}": { "schema": { "$ref": "#/entities/Tenant" }, "description": "Multi-tenant organization workspaces" },
     "/teamDirectory/{userId}": { "schema": { "$ref": "#/entities/TeamDirectoryEntry" }, "description": "Public internal team directory without PII" },
     "/settings/{settingId}": { "schema": { "$ref": "#/entities/SystemSettings" }, "description": "Global health score configuration" },
     "/projects/{projectId}": { "schema": { "$ref": "#/entities/Project" }, "description": "Government infrastructure projects" },
@@ -583,6 +657,7 @@
     "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only audit trail" },
     "/demoSessions/{userId}": { "schema": { "$ref": "#/entities/DemoSession" }, "description": "Authoritative 60-minute demo sessions keyed by user UID" },
     "/demoAccessRequests/{requestId}": { "schema": { "$ref": "#/entities/DemoAccessRequest" }, "description": "Visitor requests for additional demo access" },
-    "/demoAuditLogs/{logId}": { "schema": { "$ref": "#/entities/DemoAuditLog" }, "description": "Append-only demo access audit log" }
+    "/demoAuditLogs/{logId}": { "schema": { "$ref": "#/entities/DemoAuditLog" }, "description": "Append-only demo access audit log" },
+    "/billingInvoices/{invoiceId}": { "schema": { "$ref": "#/entities/BillingInvoice" }, "description": "Tenant subscription demo invoices and billing ledger" }
   }
 }

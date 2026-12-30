@@ -37,7 +37,14 @@ CREATE TABLE IF NOT EXISTS users (
     'Project Manager',
     'Site Engineer',
     'Consultant',
-    'Finance'
+    'Finance',
+    'Quantity Surveyor',
+    'HSE Officer',
+    'Subcontractor',
+    'External Auditor',
+    'QA/QC Inspector',
+    'Document Controller',
+    'Procurement Officer'
   ) NOT NULL DEFAULT 'Site Engineer',
   platform_role ENUM(
     'None',
@@ -45,7 +52,8 @@ CREATE TABLE IF NOT EXISTS users (
     'Platform Operations',
     'Platform Support',
     'Platform Billing',
-    'Platform Auditor'
+    'Platform Auditor',
+    'Sales / Demo Manager'
   ) NOT NULL DEFAULT 'None',
   organisation VARCHAR(160) NOT NULL DEFAULT 'NXIR360 Infrastructure Ltd',
   account_status ENUM('Active', 'Suspended', 'Pending') NOT NULL DEFAULT 'Active',
@@ -138,3 +146,92 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   INDEX idx_audit_tenant (tenant_id),
   INDEX idx_audit_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. Procurement Tenders / RFPs
+CREATE TABLE IF NOT EXISTS tenders (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  reference_code VARCHAR(64) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  client_mda VARCHAR(160) NULL,
+  estimated_value DECIMAL(18,2) NOT NULL DEFAULT 0,
+  closing_date VARCHAR(32) NULL,
+  status VARCHAR(40) NOT NULL DEFAULT 'Draft',
+  visibility VARCHAR(16) NOT NULL DEFAULT 'Open',
+  awarded_bid_id VARCHAR(128) NULL,
+  awarded_contractor_name VARCHAR(160) NULL,
+  awarded_value DECIMAL(18,2) NULL,
+  metadata_json JSON NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_tenders_tenant (tenant_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9. Contractor Statutory Compliance Vault
+CREATE TABLE IF NOT EXISTS compliance_docs (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  contractor_uid VARCHAR(128) NOT NULL,
+  contractor_name VARCHAR(160) NOT NULL,
+  doc_type VARCHAR(32) NOT NULL,
+  reference_no VARCHAR(80) NOT NULL,
+  expiry_date VARCHAR(40) NOT NULL,
+  file_url VARCHAR(500) NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'Valid',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_compliance_tenant (tenant_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 10. Site Visitors Log
+CREATE TABLE IF NOT EXISTS site_visitors (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  project_id VARCHAR(128) NOT NULL,
+  site_id VARCHAR(128) NOT NULL,
+  visitor_name VARCHAR(160) NOT NULL,
+  organization VARCHAR(160) NOT NULL,
+  purpose VARCHAR(500) NULL,
+  badge_no VARCHAR(64) NULL,
+  approved_by VARCHAR(160) NULL,
+  check_in_date VARCHAR(40) NOT NULL,
+  check_out_date VARCHAR(40) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_visitors_tenant (tenant_id),
+  INDEX idx_visitors_project (project_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 11. Occupational HSE Safety Incidents
+CREATE TABLE IF NOT EXISTS safety_incidents (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  project_id VARCHAR(128) NOT NULL,
+  site_id VARCHAR(128) NOT NULL,
+  incident_date VARCHAR(40) NOT NULL,
+  severity ENUM('Low', 'Medium', 'High', 'Critical') NOT NULL DEFAULT 'Low',
+  description TEXT NOT NULL,
+  reported_by VARCHAR(160) NOT NULL,
+  corrective_action TEXT NOT NULL,
+  status ENUM('Open', 'Investigating', 'Resolved') NOT NULL DEFAULT 'Open',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_incidents_tenant (tenant_id),
+  INDEX idx_incidents_project (project_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 12. Subcontractor Milestone Drawdown Claims
+CREATE TABLE IF NOT EXISTS milestone_claims (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  project_id VARCHAR(128) NOT NULL,
+  tender_id VARCHAR(128) NULL,
+  claimant_uid VARCHAR(128) NOT NULL,
+  claimant_name VARCHAR(160) NOT NULL,
+  claim_amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+  description TEXT NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'Submitted',
+  linked_payment_certificate_id VARCHAR(128) NULL,
+  submitted_at VARCHAR(40) NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_claims_tenant (tenant_id),
+  INDEX idx_claims_project (project_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+

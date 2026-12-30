@@ -11,7 +11,18 @@ const NIGERIA_STATES = [
 ];
 
 export function ProjectsListView() {
-  const { projects, projectMetricsMap, teamDirectory, canManageProjects, createProject, navigate, profile } = useApp();
+  const {
+    projects,
+    projectMetricsMap,
+    teamDirectory,
+    canManageProjects,
+    createProject,
+    navigate,
+    profile,
+    tenantQuota,
+    isPlatformUser,
+    canAccess,
+  } = useApp();
   const { activeTenant, terms } = useTenant();
 
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
@@ -107,17 +118,27 @@ export function ProjectsListView() {
     }
   };
 
+  const projectWriteBlocked = !isPlatformUser && (tenantQuota.isSuspended || tenantQuota.atProjectLimit);
+
   return (
     <div className="space-y-5">
       <PageHeader
         title={terms.portfolioTitle}
-        subtitle={`${filtered.length} ${terms.portfolioSubtitle}`}
+        subtitle={`${filtered.length} ${terms.portfolioSubtitle} · Quota ${tenantQuota.usedProjects}/${tenantQuota.maxProjects} projects`}
         actions={
           canManageProjects ? (
             <button
               type="button"
+              disabled={projectWriteBlocked}
               onClick={() => setShowCreate(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+              title={
+                tenantQuota.isSuspended
+                  ? 'Workspace suspended — resolve billing to create projects'
+                  : tenantQuota.atProjectLimit
+                  ? 'Project limit reached — upgrade subscription plan'
+                  : undefined
+              }
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Plus className="w-4 h-4" />
               New Project
@@ -125,6 +146,32 @@ export function ProjectsListView() {
           ) : undefined
         }
       />
+
+      {projectWriteBlocked && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+          <div>
+            <span className="font-semibold">
+              {tenantQuota.isSuspended
+                ? 'Workspace suspended:'
+                : `Project quota reached (${tenantQuota.usedProjects}/${tenantQuota.maxProjects}):`}
+            </span>{' '}
+            <span>
+              {tenantQuota.isSuspended
+                ? 'New project creation is paused until subscription billing is resolved.'
+                : `Your ${activeTenant.plan || 'current'} tier limit is full. Upgrade your plan to add more project sites.`}
+            </span>
+          </div>
+          {canAccess('billing') && (
+            <button
+              type="button"
+              onClick={() => navigate('billing')}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              Upgrade Plan
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Toolbar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">

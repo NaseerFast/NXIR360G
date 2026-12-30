@@ -36,7 +36,14 @@ CREATE TABLE IF NOT EXISTS users (
       'Project Manager',
       'Site Engineer',
       'Consultant',
-      'Finance'
+      'Finance',
+      'Quantity Surveyor',
+      'HSE Officer',
+      'Subcontractor',
+      'External Auditor',
+      'QA/QC Inspector',
+      'Document Controller',
+      'Procurement Officer'
     )),
   platform_role VARCHAR(32) NOT NULL DEFAULT 'None'
     CHECK (platform_role IN (
@@ -45,7 +52,8 @@ CREATE TABLE IF NOT EXISTS users (
       'Platform Operations',
       'Platform Support',
       'Platform Billing',
-      'Platform Auditor'
+      'Platform Auditor',
+      'Sales / Demo Manager'
     )),
   organisation VARCHAR(160) NOT NULL DEFAULT 'NG3GRIDX Infrastructure Ltd',
   account_status VARCHAR(16) NOT NULL DEFAULT 'Active'
@@ -142,3 +150,97 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_logs (tenant_id);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at);
+
+-- 8. Procurement Tenders / RFPs
+CREATE TABLE IF NOT EXISTS tenders (
+  id VARCHAR(128) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  reference_code VARCHAR(64) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  client_mda VARCHAR(160),
+  estimated_value NUMERIC(18,2) NOT NULL DEFAULT 0,
+  closing_date VARCHAR(32),
+  status VARCHAR(40) NOT NULL DEFAULT 'Draft',
+  visibility VARCHAR(16) NOT NULL DEFAULT 'Open',
+  awarded_bid_id VARCHAR(128),
+  awarded_contractor_name VARCHAR(160),
+  awarded_value NUMERIC(18,2),
+  metadata_json JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tenders_tenant ON tenders (tenant_id);
+
+-- 9. Contractor Statutory Compliance Vault
+CREATE TABLE IF NOT EXISTS compliance_docs (
+  id VARCHAR(128) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  contractor_uid VARCHAR(128) NOT NULL,
+  contractor_name VARCHAR(160) NOT NULL,
+  doc_type VARCHAR(32) NOT NULL,
+  reference_no VARCHAR(80) NOT NULL,
+  expiry_date VARCHAR(40) NOT NULL,
+  file_url VARCHAR(500),
+  status VARCHAR(24) NOT NULL DEFAULT 'Valid',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_compliance_tenant ON compliance_docs (tenant_id);
+
+-- 10. Site Visitors Log
+CREATE TABLE IF NOT EXISTS site_visitors (
+  id VARCHAR(128) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  project_id VARCHAR(128) NOT NULL,
+  site_id VARCHAR(128) NOT NULL,
+  visitor_name VARCHAR(160) NOT NULL,
+  organization VARCHAR(160) NOT NULL,
+  purpose VARCHAR(500),
+  badge_no VARCHAR(64),
+  approved_by VARCHAR(160),
+  check_in_date VARCHAR(40) NOT NULL,
+  check_out_date VARCHAR(40),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_visitors_tenant ON site_visitors (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_visitors_project ON site_visitors (project_id);
+
+-- 11. Occupational HSE Safety Incidents
+CREATE TABLE IF NOT EXISTS safety_incidents (
+  id VARCHAR(128) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  project_id VARCHAR(128) NOT NULL,
+  site_id VARCHAR(128) NOT NULL,
+  incident_date VARCHAR(40) NOT NULL,
+  severity VARCHAR(16) NOT NULL CHECK (severity IN ('Low', 'Medium', 'High', 'Critical')),
+  description TEXT NOT NULL,
+  reported_by VARCHAR(160) NOT NULL,
+  corrective_action TEXT NOT NULL,
+  status VARCHAR(24) NOT NULL CHECK (status IN ('Open', 'Investigating', 'Resolved')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_incidents_tenant ON safety_incidents (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_incidents_project ON safety_incidents (project_id);
+
+-- 12. Subcontractor Milestone Drawdown Claims
+CREATE TABLE IF NOT EXISTS milestone_claims (
+  id VARCHAR(128) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  project_id VARCHAR(128) NOT NULL,
+  tender_id VARCHAR(128),
+  claimant_uid VARCHAR(128) NOT NULL,
+  claimant_name VARCHAR(160) NOT NULL,
+  claim_amount NUMERIC(18,2) NOT NULL DEFAULT 0,
+  description TEXT NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'Submitted',
+  linked_payment_certificate_id VARCHAR(128),
+  submitted_at VARCHAR(40) NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_claims_tenant ON milestone_claims (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_claims_project ON milestone_claims (project_id);
+

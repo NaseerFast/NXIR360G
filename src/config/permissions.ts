@@ -134,6 +134,8 @@ export type Permission =
   | 'tenders.bid'
   | 'reports.view'
   | 'reports.export'
+  | 'billing.view'
+  | 'billing.manage'
   | 'users.manage'
   | 'settings.manage'
   | 'tenants.switch'
@@ -154,7 +156,9 @@ export const PERMISSION_LIST: readonly PermissionMeta[] = [
   { key: 'fieldReport.submit', label: 'Submit Field Reports', group: 'Field' },
   { key: 'reviewQueue.view', label: 'View Review Queue', group: 'Field' },
   { key: 'reviewQueue.act', label: 'Verify / Reject Reports', group: 'Field' },
+  { key: 'evidence.view', label: 'View Evidence Gallery', group: 'Field' },
   { key: 'evidence.verify', label: 'Verify Photo Evidence', group: 'Field' },
+  { key: 'risks.view', label: 'View Risks & Issues', group: 'Controls' },
   { key: 'risks.manage', label: 'Manage Risks & Issues', group: 'Controls' },
   { key: 'inspections.view', label: 'View Inspections', group: 'Controls' },
   { key: 'inspections.conduct', label: 'Log / Pass Inspections', group: 'Controls' },
@@ -167,11 +171,15 @@ export const PERMISSION_LIST: readonly PermissionMeta[] = [
   { key: 'tenders.evaluate.technical', label: 'Score Technical Bids', group: 'Commercial' },
   { key: 'tenders.evaluate.financial', label: 'Score Financial Bids', group: 'Commercial' },
   { key: 'tenders.award', label: 'Approve Contract Awards', group: 'Commercial' },
+  { key: 'tenders.bid', label: 'Submit Vendor Bids', group: 'Commercial' },
   { key: 'reports.view', label: 'View Summary Reports', group: 'Commercial' },
   { key: 'reports.export', label: 'Export CSV Registers', group: 'Commercial' },
+  { key: 'billing.view', label: 'View Plan & Invoices', group: 'Commercial' },
+  { key: 'billing.manage', label: 'Manage Plan & Demo Checkout', group: 'Commercial' },
   { key: 'users.manage', label: 'Manage Users & Roles', group: 'Admin' },
   { key: 'settings.manage', label: 'System & Security Settings', group: 'Admin' },
   { key: 'tenants.switch', label: 'Switch Tenant Workspaces', group: 'Admin' },
+  { key: 'demo.seed', label: 'Load / Reset Demo Data', group: 'Admin' },
 ];
 
 export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
@@ -201,6 +209,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'tenders.award',
     'reports.view',
     'reports.export',
+    'billing.view',
+    'billing.manage',
     'users.manage',
     'settings.manage',
     'tenants.switch',
@@ -219,6 +229,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'tenders.award',
     'reports.view',
     'reports.export',
+    'billing.view',
   ],
   'Project Manager': [
     'dashboard.view',
@@ -289,6 +300,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'tenders.evaluate.financial',
     'reports.view',
     'reports.export',
+    'billing.view',
+    'billing.manage',
   ],
   'Quantity Surveyor': [
     'dashboard.view',
@@ -343,6 +356,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'tenders.view',
     'reports.view',
     'reports.export',
+    'billing.view',
   ],
   'QA/QC Inspector': [
     'dashboard.view',
@@ -530,6 +544,7 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
       'Project Manager',
       'Procurement Officer',
       'Finance',
+      'Consultant',
       'Quantity Surveyor',
       'External Auditor',
     ],
@@ -678,6 +693,12 @@ export const ROUTE_ACCESS: Record<PageRoute, RoutePolicy> = {
     label: 'System Settings',
     description: 'Configure scoring weights, session timeout, and integrations.',
   },
+  billing: {
+    roles: ['Administrator', 'Finance', 'Executive', 'External Auditor'],
+    requiredPermission: 'billing.view',
+    label: 'Plan & Billing',
+    description: 'Manage subscription plan, seat/project quotas, and simulated invoices.',
+  },
   'master-admin': {
     roles: ['Administrator'],
     label: 'Master Admin Console',
@@ -695,6 +716,9 @@ export function canAccessRoute(
   }
   const policy = ROUTE_ACCESS[route];
   if (!policy) return false;
+  if (route === 'billing' && platformRoleHasPermission(platformRole, 'platform.billing.manage')) {
+    return true;
+  }
   return (
     policy.roles.includes(role) ||
     platformRoleHasPermission(platformRole, 'platform.tenants.switch')

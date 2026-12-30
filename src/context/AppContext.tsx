@@ -55,7 +55,21 @@ import type {
   UserProfile,
   UserRole,
   Variation,
+  BillingCycle,
+  BillingInvoice,
+  BillingInvoiceStatus,
+  BillingPaymentChannel,
+  TenantPlan,
+  TenantStatus,
 } from '../types';
+import {
+  buildDemoCheckoutArtifacts,
+  computePeriodEndIso,
+  computeTenantQuotaStatus,
+  type DemoCheckoutOutcome,
+  type TenantQuotaStatus,
+} from '../services/billingService';
+import { getPlanSpec } from '../config/billingPlans';
 import {
   DEMO_EXPIRED_MESSAGE,
   DEMO_FIXED_DURATION_MINUTES,
@@ -81,12 +95,14 @@ import {
   upsertQueueItem,
 } from '../services/offlineQueue';
 import { makeId } from '../utils/imageUtils';
+import { sanitizeStorageSegment, uploadDataUrlToStorage } from '../services/storageService';
 import {
   canAccessRoute,
   getDefaultRouteForRole,
   isPlatformStaffRole,
   platformRoleHasPermission,
   roleHasPermission,
+  ROUTE_ACCESS,
   type Permission,
 } from '../config/permissions';
 
@@ -220,12 +236,18 @@ interface AppContextValue {
   sessionWarningOpen: boolean;
   extendSession: () => void;
 
-  // Navigation
+  // Navigation & Deep Linking
   route: PageRoute;
   selectedProjectId: string | null;
   selectedSiteId: string | null;
   editingDraftLocalId: string | null;
   navigate: (route: PageRoute, opts?: { projectId?: string | null; siteId?: string | null; draftId?: string | null }) => void;
+
+  // Workspace OAuth session (held strictly in memory)
+  workspaceAccessToken: string | null;
+  workspaceUserEmail: string | null;
+  setWorkspaceSession: (token: string | null, email?: string | null) => void;
+  clearWorkspaceSession: () => void;
 
   // Data (active tenant scoped)
   projects: Project[];
@@ -258,6 +280,9 @@ interface AppContextValue {
   allTeamDirectory: TeamDirectoryEntry[];
   allAuditLogs: AuditLog[];
   allUsersAdminList: UserProfile[];
+  billingInvoices: BillingInvoice[];
+  allBillingInvoices: BillingInvoice[];
+  tenantQuota: TenantQuotaStatus;
   settings: SystemSettings;
   projectMetricsMap: Record<string, ProjectMetrics>;
   hasDemoData: boolean;
@@ -384,6 +409,27 @@ interface AppContextValue {
   createTenant: (data: Omit<Tenant, 'id' | 'createdAt'>) => Promise<string>;
   updateTenant: (tenantId: string, patch: Partial<Tenant>) => Promise<void>;
   deleteTenant: (tenantId: string) => Promise<void>;
+  simulatePlanCheckout: (params: {
+    tenantId?: string;
+    plan: TenantPlan;
+    cycle: BillingCycle;
+    outcome: DemoCheckoutOutcome;
+    channel: BillingPaymentChannel;
+    billingEmail?: string;
+  }) => Promise<BillingInvoice | null>;
+  updateBillingInvoiceStatus: (
+    invoiceId: string,
+    status: BillingInvoiceStatus,
+    opts?: { paymentChannel?: BillingPaymentChannel; notes?: string }
+  ) => Promise<void>;
+  extendTenantTrial: (tenantId: string, extraDays: number) => Promise<void>;
+  issueManualBillingInvoice: (params: {
+    tenantId: string;
+    plan: TenantPlan;
+    cycle: BillingCycle;
+    notes?: string;
+  }) => Promise<BillingInvoice | null>;
+  setTenantSubscriptionStatus: (tenantId: string, status: TenantStatus) => Promise<void>;
   saveSettings: (next: SystemSettings) => Promise<void>;
 
   // Permissions helpers
@@ -464,10 +510,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const sessionWarningOpenRef = useRef(false);
   const timeoutTriggeredRef = useRef(false);
 
-  const [route, setRoute] = useState<PageRoute>('dashboard');
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
-  const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
+  const [route, setRoute] = useState<PageRoute>(() => {
+    if (typeof window === 'undefined') return 'dashboard';
+    const rawPage = new URLSearchParams(window.location.search).get('page') as PageRoute | null;
+    return rawPage && rawPage in ROUTE_ACCESS ? rawPage : 'dashboard';
+  });
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('project');
+  });
+  const [selectedSiteId, setSelectedSiteId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('site');
+  });
   const [editingDraftLocalId, setEditingDraftLocalId] = useState<string | null>(null);
+  const [workspaceAccessToken, setWorkspaceAccessToken] = useState<string | null>(null);
+  const [workspaceUserEmail, setWorkspaceUserEmail] = useState<string | null>(null);
 
   const [allProjects, setProjects] = useState<Project[]>([]);
   const [allSites, setSites] = useState<Site[]>([]);
@@ -490,6 +548,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [allAuditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [allTeamDirectory, setTeamDirectory] = useState<TeamDirectoryEntry[]>([]);
   const [allUsersAdminList, setUsersAdminList] = useState<UserProfile[]>([]);
+  const [allBillingInvoices, setBillingInvoices] = useState<BillingInvoice[]>([]);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
 
   const activePlatformRole: PlatformRole = useMemo(() => {
@@ -521,6 +580,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           profile.role !== 'Administrator' &&
           activeRole !== 'Executive' &&
           activeRole !== 'External Auditor' &&
+          activeRole !== 'Procurement Officer' &&
           profile.assignedProjectIds &&
           profile.assignedProjectIds.length > 0 &&
           (settings.enforceProjectAssignment || activeRole === 'Subcontractor')
@@ -565,10 +625,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () =>
       allTenders.filter((t) => {
         if (!inTenant(t, activeTenantId)) return false;
-        if (activeRole === 'Subcontractor' && t.status === 'Draft') return false;
+        if (activeRole === 'Subcontractor') {
+          if (t.status === 'Draft') return false;
+          if (t.visibility === 'Invited') {
+            const myEmail = (profile?.email || '').trim().toLowerCase();
+            const invited = (t.invitedBidderEmails || []).map((e) => e.trim().toLowerCase());
+            return Boolean(myEmail && invited.includes(myEmail));
+          }
+        }
         return true;
       }),
-    [allTenders, activeTenantId, activeRole]
+    [allTenders, activeTenantId, activeRole, profile?.email]
   );
   const bids = useMemo(
     () =>
@@ -608,6 +675,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const documents = useMemo(() => allDocuments.filter(inScope), [allDocuments, inScope]);
   const auditLogs = useMemo(() => allAuditLogs.filter((x) => inTenant(x, activeTenantId)), [allAuditLogs, activeTenantId]);
   const teamDirectory = useMemo(() => allTeamDirectory.filter((x) => inTenant(x, activeTenantId)), [allTeamDirectory, activeTenantId]);
+  const billingInvoices = useMemo(
+    () => allBillingInvoices.filter((x) => inTenant(x, activeTenantId)),
+    [allBillingInvoices, activeTenantId]
+  );
+  const tenantQuota = useMemo(() => {
+    const activeTenantProjects = allProjects.filter((p) => inTenant(p, activeTenantId)).length;
+    const activeUsersCount = Math.max(
+      allUsersAdminList.filter((u) => inTenant(u, activeTenantId) && u.accountStatus === 'Active').length,
+      allTeamDirectory.filter((d) => inTenant(d, activeTenantId) && d.accountStatus === 'Active').length
+    );
+    return computeTenantQuotaStatus(activeTenant, activeUsersCount, activeTenantProjects);
+  }, [allProjects, allUsersAdminList, allTeamDirectory, activeTenant, activeTenantId]);
 
   const [browserOnline, setBrowserOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -655,6 +734,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const currentUserId = firebaseUser?.uid || profile?.uid || null;
   const isAuthenticated = Boolean(profile && authProvider);
 
+  const setWorkspaceSession = useCallback((token: string | null, email?: string | null) => {
+    setWorkspaceAccessToken(token);
+    if (email !== undefined) {
+      setWorkspaceUserEmail(email);
+    }
+  }, []);
+
+  const clearWorkspaceSession = useCallback(() => {
+    setWorkspaceAccessToken(null);
+    setWorkspaceUserEmail(null);
+  }, []);
+
   const navigate = useCallback(
     (
       nextRoute: PageRoute,
@@ -665,13 +756,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       setRoute(nextRoute);
+      const nextProj = opts && 'projectId' in opts ? (opts.projectId ?? null) : selectedProjectId;
+      const nextSite = opts && 'siteId' in opts ? (opts.siteId ?? null) : selectedSiteId;
       if (opts && 'projectId' in opts) setSelectedProjectId(opts.projectId ?? null);
       if (opts && 'siteId' in opts) setSelectedSiteId(opts.siteId ?? null);
       if (opts && 'draftId' in opts) setEditingDraftLocalId(opts.draftId ?? null);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('page', nextRoute);
+        if (nextProj) url.searchParams.set('project', nextProj);
+        else url.searchParams.delete('project');
+        if (nextSite) url.searchParams.set('site', nextSite);
+        else url.searchParams.delete('site');
+        const nextUrl = url.pathname + url.search + url.hash;
+        if (window.location.pathname + window.location.search + window.location.hash !== nextUrl) {
+          window.history.pushState({ route: nextRoute, projectId: nextProj, siteId: nextSite }, '', nextUrl);
+        }
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [profile, activeRole, activePlatformRole, notify]
+    [profile, activeRole, activePlatformRole, notify, selectedProjectId, selectedSiteId]
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const rawPage = params.get('page') as PageRoute | null;
+      if (rawPage && rawPage in ROUTE_ACCESS) {
+        if (!profile || canAccessRoute(activeRole, rawPage, activePlatformRole)) {
+          setRoute(rawPage);
+        }
+      }
+      setSelectedProjectId(params.get('project'));
+      setSelectedSiteId(params.get('site'));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [profile, activeRole, activePlatformRole]);
 
   useEffect(() => {
     testConnection();
@@ -1158,6 +1280,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const canReadTenders = isPlatformAccount || roleHasPermission(profile.role, 'tenders.view');
       const isBidderOnly = !isPlatformAccount && profile.role === 'Subcontractor';
+      const normalizedUserEmail = (profile.email || firebaseUser.email || '').trim().toLowerCase();
       const canReadCompliance =
         isPlatformAccount ||
         [
@@ -1182,10 +1305,103 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           'External Auditor',
           'Subcontractor',
         ].includes(profile.role);
+      const canReadBilling =
+        isPlatformAccount ||
+        ['Administrator', 'Finance', 'Executive', 'External Auditor'].includes(profile.role);
 
+      // Phase 1: Load tenants, settings (for enforceProjectAssignment), and tenders (for sealed-bid checks)
+      const [tenantSnap, setSnap, openTenderSnap, invitedTenderSnap] = await Promise.all([
+        getDocs(query(collection(db, 'tenants'), limit(20))).catch(() => null),
+        getDoc(doc(db, 'settings', 'global')).catch(() => null),
+        canReadTenders
+          ? getDocs(
+              isBidderOnly
+                ? query(
+                    collection(db, 'tenders'),
+                    where('tenantId', '==', scopeTenant),
+                    where('visibility', '==', 'Open'),
+                    where('status', 'in', [
+                      'Open for Bids',
+                      'Closed',
+                      'Under Evaluation',
+                      'Pending Award Approval',
+                      'Awarded',
+                    ]),
+                    limit(120)
+                  )
+                : scopedQ('tenders', 150)
+            ).catch(() => null)
+          : Promise.resolve(null),
+        canReadTenders && isBidderOnly && normalizedUserEmail
+          ? getDocs(
+              query(
+                collection(db, 'tenders'),
+                where('tenantId', '==', scopeTenant),
+                where('invitedBidderEmails', 'array-contains', normalizedUserEmail),
+                where('status', '!=', 'Draft'),
+                limit(50)
+              )
+            ).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      if (tenantSnap && !tenantSnap.empty) {
+        registerTenants(tenantSnap.docs.map((d) => d.data() as Tenant));
+      }
+
+      const globalSettings = setSnap && setSnap.exists()
+        ? ({ ...DEFAULT_SETTINGS, ...(setSnap.data() as Partial<SystemSettings>) } as SystemSettings)
+        : DEFAULT_SETTINGS;
+      if (setSnap && setSnap.exists()) {
+        setSettings(globalSettings);
+      }
+
+      // Merge & deduplicate tenders for Open + Invited visibility
+      const tenderMap = new Map<string, Tender>();
+      if (openTenderSnap) {
+        for (const d of openTenderSnap.docs) {
+          tenderMap.set(d.id, { ...(d.data() as Omit<Tender, 'id'>), id: d.id });
+        }
+      }
+      if (invitedTenderSnap) {
+        for (const d of invitedTenderSnap.docs) {
+          tenderMap.set(d.id, { ...(d.data() as Omit<Tender, 'id'>), id: d.id });
+        }
+      }
+      const fetchedTenders = Array.from(tenderMap.values()).sort((a, b) =>
+        (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
+      setTenders(fetchedTenders);
+
+      const unsealedTenderIds = fetchedTenders
+        .filter((t) =>
+          ['Closed', 'Under Evaluation', 'Pending Award Approval', 'Awarded', 'Cancelled'].includes(t.status)
+        )
+        .map((t) => t.id);
+
+      const assignedIds = (profile.assignedProjectIds || []).filter(Boolean).slice(0, 30);
+      const shouldProjectScope =
+        !isPlatformAccount &&
+        profile.role !== 'Administrator' &&
+        !['Executive', 'External Auditor', 'Procurement Officer'].includes(profile.role) &&
+        assignedIds.length > 0 &&
+        (Boolean(globalSettings.enforceProjectAssignment) || profile.role === 'Subcontractor');
+
+      const projectChildQ = (colName: string, maxRows: number) =>
+        isPlatformAccount
+          ? query(collection(db, colName), limit(maxRows))
+          : shouldProjectScope
+          ? query(
+              collection(db, colName),
+              where('tenantId', '==', scopeTenant),
+              where('projectId', 'in', assignedIds),
+              limit(maxRows)
+            )
+          : query(collection(db, colName), where('tenantId', '==', scopeTenant), limit(maxRows));
+
+      // Phase 2: Load project-scoped resources and unsealed/own bids aligned 1:1 with Firestore rules
       const [
-        tenantSnap,
-        projSnap,
+        projRecords,
         siteSnap,
         actSnap,
         repSnap,
@@ -1196,8 +1412,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         instSnap,
         paySnap,
         varSnap,
-        tenderSnap,
-        bidSnap,
+        fetchedBids,
         compSnap,
         visitSnap,
         incSnap,
@@ -1205,50 +1420,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         docSnap,
         logSnap,
         dirSnap,
-        setSnap,
+        billInvSnap,
       ] = await Promise.all([
-        getDocs(query(collection(db, 'tenants'), limit(20))).catch(() => null),
-        getDocs(scopedQ('projects', 200)),
-        getDocs(scopedQ('sites', 300)),
-        getDocs(scopedQ('activities', 400)),
-        getDocs(scopedQ('fieldReports', 300)),
-        getDocs(scopedQ('evidence', 200)),
-        getDocs(scopedQ('risks', 250)),
-        getDocs(scopedQ('issues', 250)),
-        getDocs(scopedQ('inspections', 200)),
-        getDocs(scopedQ('instructions', 200)),
-        canReadFinance ? getDocs(scopedQ('paymentCertificates', 200)) : Promise.resolve(null),
-        canReadFinance ? getDocs(scopedQ('variations', 200)) : Promise.resolve(null),
-        canReadTenders
+        shouldProjectScope
+          ? Promise.all(assignedIds.map((pid) => getDoc(doc(db, 'projects', pid)).catch(() => null))).then(
+              (snaps) =>
+                snaps
+                  .filter((s): s is NonNullable<typeof s> => Boolean(s && s.exists()))
+                  .map((s) => ({ ...(s.data() as Omit<Project, 'id'>), id: s.id }))
+                  .filter((p) => (p.tenantId || GOV_TENANT_ID) === scopeTenant)
+            )
+          : getDocs(scopedQ('projects', 200)).then((s) =>
+              s.docs.map((d) => ({ ...(d.data() as Omit<Project, 'id'>), id: d.id }))
+            ),
+        getDocs(projectChildQ('sites', 300)),
+        getDocs(projectChildQ('activities', 400)),
+        getDocs(projectChildQ('fieldReports', 300)),
+        getDocs(projectChildQ('evidence', 200)),
+        getDocs(projectChildQ('risks', 250)),
+        getDocs(projectChildQ('issues', 250)),
+        getDocs(projectChildQ('inspections', 200)),
+        getDocs(projectChildQ('instructions', 200)),
+        canReadFinance ? getDocs(projectChildQ('paymentCertificates', 200)) : Promise.resolve(null),
+        canReadFinance ? getDocs(projectChildQ('variations', 200)) : Promise.resolve(null),
+        !canReadTenders
+          ? Promise.resolve<TenderBid[]>([])
+          : isBidderOnly
           ? getDocs(
-              isBidderOnly
-                ? query(
-                    collection(db, 'tenders'),
-                    where('tenantId', '==', scopeTenant),
-                    where('status', 'in', [
-                      'Open for Bids',
-                      'Closed',
-                      'Under Evaluation',
-                      'Pending Award Approval',
-                      'Awarded',
-                    ]),
-                    limit(150)
-                  )
-                : scopedQ('tenders', 150)
-            ).catch(() => null)
-          : Promise.resolve(null),
-        canReadTenders
-          ? getDocs(
-              isBidderOnly
-                ? query(
+              query(
+                collection(db, 'bids'),
+                where('tenantId', '==', scopeTenant),
+                where('bidderUid', '==', firebaseUser.uid),
+                limit(100)
+              )
+            )
+              .then((s) => s.docs.map((d) => ({ ...(d.data() as Omit<TenderBid, 'id'>), id: d.id })))
+              .catch(() => [] as TenderBid[])
+          : isPlatformAccount
+          ? getDocs(scopedQ('bids', 300))
+              .then((s) => s.docs.map((d) => ({ ...(d.data() as Omit<TenderBid, 'id'>), id: d.id })))
+              .catch(() => [] as TenderBid[])
+          : unsealedTenderIds.length === 0
+          ? Promise.resolve<TenderBid[]>([])
+          : Promise.all(
+              unsealedTenderIds.slice(0, 30).map((tid) =>
+                getDocs(
+                  query(
                     collection(db, 'bids'),
                     where('tenantId', '==', scopeTenant),
-                    where('bidderUid', '==', firebaseUser.uid),
+                    where('tenderId', '==', tid),
                     limit(100)
                   )
-                : scopedQ('bids', 300)
-            ).catch(() => null)
-          : Promise.resolve(null),
+                ).catch(() => null)
+              )
+            ).then((snaps) => {
+              const map = new Map<string, TenderBid>();
+              for (const s of snaps) {
+                if (!s) continue;
+                for (const d of s.docs) {
+                  map.set(d.id, { ...(d.data() as Omit<TenderBid, 'id'>), id: d.id });
+                }
+              }
+              return Array.from(map.values());
+            }),
         canReadCompliance
           ? getDocs(
               isBidderOnly
@@ -1261,8 +1495,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 : scopedQ('complianceDocs', 200)
             ).catch(() => null)
           : Promise.resolve(null),
-        getDocs(scopedQ('siteVisitors', 200)).catch(() => null),
-        getDocs(scopedQ('safetyIncidents', 200)).catch(() => null),
+        getDocs(projectChildQ('siteVisitors', 200)).catch(() => null),
+        getDocs(projectChildQ('safetyIncidents', 200)).catch(() => null),
         canReadClaims
           ? getDocs(
               isBidderOnly
@@ -1272,20 +1506,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     where('claimantUid', '==', firebaseUser.uid),
                     limit(100)
                   )
-                : scopedQ('milestoneClaims', 200)
+                : projectChildQ('milestoneClaims', 200)
             ).catch(() => null)
           : Promise.resolve(null),
-        getDocs(scopedQ('documents', 200)),
+        getDocs(projectChildQ('documents', 200)),
         getDocs(scopedQ('auditLogs', 200)),
         getDocs(scopedQ('teamDirectory', 150)),
-        getDoc(doc(db, 'settings', 'global')),
+        canReadBilling ? getDocs(scopedQ('billingInvoices', 150)).catch(() => null) : Promise.resolve(null),
       ]);
 
-      if (tenantSnap && !tenantSnap.empty) {
-        registerTenants(tenantSnap.docs.map((d) => d.data() as Tenant));
-      }
-
-      setProjects(projSnap.docs.map((d) => ({ ...(d.data() as Omit<Project, 'id'>), id: d.id })));
+      setProjects(projRecords);
       setSites(siteSnap.docs.map((d) => ({ ...(d.data() as Omit<Site, 'id'>), id: d.id })));
       setActivities(actSnap.docs.map((d) => ({ ...(d.data() as Omit<Activity, 'id'>), id: d.id })));
       setFieldReports(
@@ -1300,19 +1530,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setInstructions(instSnap.docs.map((d) => ({ ...(d.data() as Omit<ConsultantInstruction, 'id'>), id: d.id })));
       setPayments(paySnap ? paySnap.docs.map((d) => ({ ...(d.data() as Omit<PaymentCertificate, 'id'>), id: d.id })) : []);
       setVariations(varSnap ? varSnap.docs.map((d) => ({ ...(d.data() as Omit<Variation, 'id'>), id: d.id })) : []);
-      setTenders(
-        tenderSnap
-          ? tenderSnap.docs
-              .map((d) => ({ ...(d.data() as Omit<Tender, 'id'>), id: d.id }))
-              .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-          : []
-      );
       setBids(
-        bidSnap
-          ? bidSnap.docs
-              .map((d) => ({ ...(d.data() as Omit<TenderBid, 'id'>), id: d.id }))
-              .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''))
-          : []
+        fetchedBids.sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''))
       );
       setComplianceDocs(
         compSnap
@@ -1347,9 +1566,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
       );
       setTeamDirectory(dirSnap.docs.map((d) => d.data() as TeamDirectoryEntry));
-      if (setSnap.exists()) {
-        setSettings({ ...DEFAULT_SETTINGS, ...(setSnap.data() as Partial<SystemSettings>) });
-      }
+      setBillingInvoices(
+        billInvSnap
+          ? billInvSnap.docs
+              .map((d) => ({ ...(d.data() as Omit<BillingInvoice, 'id'>), id: d.id }))
+              .sort((a, b) => (b.issuedAt || '').localeCompare(a.issuedAt || ''))
+          : []
+      );
 
       if (isPlatformAccount || isTenantAdmin) {
         try {
@@ -1391,9 +1614,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           platformRoleHasPermission(activePlatformRole, 'platform.staff.manage')
         );
       }
+      if (permission === 'billing.view' || permission === 'billing.manage') {
+        return (
+          roleHasPermission(activeRole, permission) ||
+          platformRoleHasPermission(activePlatformRole, 'platform.billing.manage') ||
+          (permission === 'billing.view' && isPlatformUser)
+        );
+      }
       return roleHasPermission(activeRole, permission);
     },
-    [activeRole, activePlatformRole, profile?.role]
+    [activeRole, activePlatformRole, profile?.role, isPlatformUser]
   );
 
   const canAccess = useCallback(
@@ -1787,6 +2017,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAuditLogs([]);
     setTeamDirectory([]);
     setUsersAdminList([]);
+    setBillingInvoices([]);
   }, []);
 
   const hydrateDemoBundle = useCallback(
@@ -1814,6 +2045,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setDocuments(bundle.documents);
       setTeamDirectory(bundle.teamDirectory);
       setAuditLogs(bundle.auditLogs);
+      setBillingInvoices(bundle.billingInvoices);
       setUsersAdminList([
         buildDemoProfile(role, GOV_TENANT_ID),
         ...bundle.teamDirectory.map((d) => ({
@@ -2140,12 +2372,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     setAuthProvider(null);
     setProfile(null);
+    clearWorkspaceSession();
     clearWorkspaceData();
     setRoute('dashboard');
     if (reason) {
       setSessionNotice(reason);
     }
-  }, [authProvider, endDemoSession, clearWorkspaceData]);
+  }, [authProvider, endDemoSession, clearWorkspaceSession, clearWorkspaceData]);
 
   const extendSession = useCallback(() => {
     const now = Date.now();
@@ -2334,6 +2567,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMilestoneClaims(bundle.milestoneClaims);
       setDocuments(bundle.documents);
       setAuditLogs(bundle.auditLogs);
+      setBillingInvoices(bundle.billingInvoices);
       notify('success', 'Demonstration portfolios synced to Laragon MySQL.');
       return;
     }
@@ -2362,6 +2596,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       for (const v of bundle.variations) batch.set(doc(db, 'variations', v.id), v);
       for (const dc of bundle.documents) batch.set(doc(db, 'documents', dc.id), dc);
       for (const lg of bundle.auditLogs) batch.set(doc(db, 'auditLogs', lg.id), lg);
+      if (
+        profile.role === 'Administrator' ||
+        platformRoleHasPermission(activePlatformRole, 'platform.billing.manage')
+      ) {
+        for (const inv of bundle.billingInvoices) batch.set(doc(db, 'billingInvoices', inv.id), inv);
+      }
       if (profile.role === 'Administrator') {
         batch.set(doc(db, 'settings', 'global'), {
           ...settings,
@@ -2424,6 +2664,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             status: v.approvalStatus,
           });
         }
+        for (const tnd of bundle.tenders) {
+          await laragonMysqlService.syncTender(tnd.tenantId || GOV_TENANT_ID, { ...tnd });
+        }
+        for (const cd of bundle.complianceDocs) {
+          await laragonMysqlService.syncComplianceDoc(cd.tenantId || GOV_TENANT_ID, { ...cd });
+        }
+        for (const sv of bundle.siteVisitors) {
+          await laragonMysqlService.syncSiteVisitor(sv.tenantId || GOV_TENANT_ID, { ...sv });
+        }
+        for (const si of bundle.safetyIncidents) {
+          await laragonMysqlService.syncSafetyIncident(si.tenantId || GOV_TENANT_ID, { ...si });
+        }
+        for (const mc of bundle.milestoneClaims) {
+          await laragonMysqlService.syncMilestoneClaim(mc.tenantId || GOV_TENANT_ID, { ...mc });
+        }
       })();
 
       notify('success', 'Multi-tenant Government & Private demonstration portfolios loaded.');
@@ -2437,6 +2692,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const createProject = useCallback(
     async (data: Omit<Project, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => {
       if (!currentUserId) throw new Error('Not signed in');
+      if (!isPlatformUser) {
+        if (activeTenant.status === 'Suspended') {
+          notify('error', `${activeTenant.name} is suspended. Settle billing in Plan & Billing to create projects.`);
+          throw new Error('Workspace suspended');
+        }
+        const usedProjects = allProjects.filter((p) => inTenant(p, activeTenantId)).length;
+        const maxProj = activeTenant.maxProjects || 25;
+        if (usedProjects >= maxProj) {
+          notify('error', `Project quota reached (${usedProjects}/${maxProj}). Upgrade your plan in Plan & Billing.`);
+          throw new Error('Project quota exceeded');
+        }
+      }
       const id = makeId('proj');
       const nowIso = new Date().toISOString();
       const record: Project = {
@@ -2472,7 +2739,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `projects/${id}`);
       }
     },
-    [currentUserId, authProvider, activeTenantId, activeTenant.shortName, addAuditLog, notify]
+    [currentUserId, isPlatformUser, activeTenant, allProjects, authProvider, activeTenantId, addAuditLog, notify]
   );
 
   const updateProject = useCallback(
@@ -2735,6 +3002,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
           }
 
+          let resolvedImageUrl = p.dataUrl;
+          if (authProvider === 'firebase' && isOnline && p.dataUrl.startsWith('data:')) {
+            try {
+              const path = `tenants/${sanitizeStorageSegment(activeTenantId)}/evidence/${sanitizeStorageSegment(record.projectId)}/${sanitizeStorageSegment(evId)}.jpg`;
+              resolvedImageUrl = await uploadDataUrlToStorage(path, p.dataUrl);
+            } catch {
+              // Fall back gracefully to compressed inline payload if Storage bucket/CORS is unavailable
+              resolvedImageUrl = p.dataUrl;
+            }
+          }
+
           const ev: Evidence = {
             id: evId,
             tenantId: activeTenantId,
@@ -2744,7 +3022,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             activityId: p.activityId || '',
             activityName: p.activityName || 'General Site Progress',
             title: p.title || `${record.siteName} — ${record.reportDate}`,
-            imageUrl: p.dataUrl,
+            imageUrl: resolvedImageUrl,
             gpsLat: p.gpsLat ?? record.gpsLat,
             gpsLng: p.gpsLng ?? record.gpsLng,
             gpsAccuracy: p.gpsAccuracy ?? record.gpsAccuracy,
@@ -2932,7 +3210,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (item: Omit<Evidence, 'id'>) => {
       if (!currentUserId) throw new Error('Not signed in');
       const id = makeId('ev');
-      const record: Evidence = { ...item, id, tenantId: activeTenantId, uploaderUid: currentUserId };
+      let resolvedImageUrl = item.imageUrl;
+      if (authProvider === 'firebase' && isOnline && item.imageUrl.startsWith('data:')) {
+        try {
+          const path = `tenants/${sanitizeStorageSegment(activeTenantId)}/evidence/${sanitizeStorageSegment(item.projectId)}/${sanitizeStorageSegment(id)}.jpg`;
+          resolvedImageUrl = await uploadDataUrlToStorage(path, item.imageUrl);
+        } catch {
+          resolvedImageUrl = item.imageUrl;
+        }
+      }
+      const record: Evidence = {
+        ...item,
+        imageUrl: resolvedImageUrl,
+        id,
+        tenantId: activeTenantId,
+        uploaderUid: currentUserId,
+      };
       try {
         if (authProvider === 'firebase') {
           await setDoc(doc(db, 'evidence', id), record);
@@ -2945,7 +3238,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `evidence/${id}`);
       }
     },
-    [currentUserId, authProvider, activeTenantId, addAuditLog, notify]
+    [currentUserId, authProvider, isOnline, activeTenantId, addAuditLog, notify]
   );
 
   const createRisk = useCallback(
@@ -3248,6 +3541,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await setDoc(doc(db, 'tenders', id), record);
         }
         setTenders((prev) => [record, ...prev]);
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncTender(activeTenantId, { ...record });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Created Tender', 'Tender', id, '', `${record.referenceCode} (${record.status})`);
         notify('success', `Tender ${record.referenceCode} created.`);
         return id;
@@ -3276,6 +3574,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await updateDoc(doc(db, 'tenders', id), { ...data, updatedAt: nowIso });
         }
         setTenders((list) => list.map((t) => (t.id === id ? merged : t)));
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncTender(merged.tenantId || activeTenantId, { ...merged });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         if (data.status && data.status !== prev.status) {
           await addAuditLog('Updated Tender Status', 'Tender', id, prev.status, data.status);
         } else {
@@ -3370,6 +3673,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       let createdProjectId: string | null = tender.awardedProjectId || null;
 
       if (params.createProjectNow && !createdProjectId) {
+        const targetTenantId = tender.tenantId || activeTenantId;
+        const targetTenant = tenants.find((t) => t.id === targetTenantId) || activeTenant;
+        const usedProj = allProjects.filter((p) => inTenant(p, targetTenantId)).length;
+        const maxProj = targetTenant.maxProjects || 25;
+        if (!isPlatformUser && (targetTenant.status === 'Suspended' || usedProj >= maxProj)) {
+          notify(
+            'info',
+            targetTenant.status === 'Suspended'
+              ? 'Tender awarded, but project auto-creation was skipped because the organization is suspended.'
+              : `Tender awarded, but project auto-creation hit the plan quota (${usedProj}/${maxProj}). Upgrade in Plan & Billing to convert.`
+          );
+        } else {
         const startDate = nowIso.slice(0, 10);
         const end = new Date();
         end.setMonth(end.getMonth() + Math.max(1, winningBid.deliveryMonths || 12));
@@ -3413,6 +3728,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, `projects/${projId}`);
         }
+        }
       }
 
       const awardPatch: Partial<Tender> = {
@@ -3433,7 +3749,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (authProvider === 'firebase') {
           await updateDoc(doc(db, 'tenders', tender.id), awardPatch);
         }
-        setTenders((list) => list.map((t) => (t.id === tender.id ? { ...t, ...awardPatch } : t)));
+        const awardedTender = { ...tender, ...awardPatch };
+        setTenders((list) => list.map((t) => (t.id === tender.id ? awardedTender : t)));
+        if (authProvider !== 'demo') {
+          void laragonMysqlService.syncTender(awardedTender.tenantId || activeTenantId, { ...awardedTender }).catch(() => {});
+        }
 
         const tenderBids = allBids.filter((b) => b.tenderId === tender.id);
         for (const b of tenderBids) {
@@ -3480,7 +3800,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `tenders/${tender.id}`);
       }
     },
-    [profile, allTenders, allBids, activeTenantId, authProvider, addAuditLog, notify]
+    [profile, allTenders, allBids, allProjects, tenants, activeTenant, activeTenantId, isPlatformUser, authProvider, addAuditLog, notify]
   );
 
   const createDocument = useCallback(
@@ -3523,6 +3843,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await setDoc(doc(db, 'complianceDocs', id), record);
         }
         setComplianceDocs((prev) => [record, ...prev]);
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncComplianceDoc(activeTenantId, { ...record });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Uploaded Compliance Certificate', 'ComplianceDocument', id, '', `${record.contractorName} · ${record.docType}`);
         notify('success', `Compliance document ${record.referenceNo} saved.`);
         return id;
@@ -3558,6 +3883,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await updateDoc(doc(db, 'complianceDocs', id), patch as Record<string, unknown>);
         }
         setComplianceDocs((list) => list.map((d) => (d.id === id ? merged : d)));
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncComplianceDoc(merged.tenantId || activeTenantId, { ...merged });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Updated Compliance Certificate', 'ComplianceDocument', id, prev.status, merged.status);
         notify('success', `Certificate ${merged.referenceNo} updated.`);
       } catch (err) {
@@ -3605,6 +3935,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await setDoc(doc(db, 'siteVisitors', id), record);
         }
         setSiteVisitors((prev) => [record, ...prev]);
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncSiteVisitor(activeTenantId, { ...record });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Logged Site Visitor', 'SiteVisitor', id, '', `${record.visitorName} (${record.badgeNo})`);
         notify('success', `Visitor log recorded for ${record.visitorName}.`);
         return id;
@@ -3635,6 +3970,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await updateDoc(doc(db, 'siteVisitors', id), patch as Record<string, unknown>);
         }
         setSiteVisitors((list) => list.map((v) => (v.id === id ? merged : v)));
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncSiteVisitor(merged.tenantId || activeTenantId, { ...merged });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Updated Site Visitor', 'SiteVisitor', id, prev.checkOutDate || 'On Site', merged.checkOutDate || 'Updated');
         notify('success', `Visitor record for ${merged.visitorName} updated.`);
       } catch (err) {
@@ -3681,6 +4021,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await setDoc(doc(db, 'safetyIncidents', id), record);
         }
         setSafetyIncidents((prev) => [record, ...prev]);
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncSafetyIncident(activeTenantId, { ...record });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Reported Safety Incident', 'SafetyIncident', id, '', `${record.severity}: ${record.description.slice(0, 80)}`);
         notify('success', 'Safety incident logged.');
         return id;
@@ -3712,6 +4057,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await updateDoc(doc(db, 'safetyIncidents', id), patch as Record<string, unknown>);
         }
         setSafetyIncidents((list) => list.map((i) => (i.id === id ? merged : i)));
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncSafetyIncident(merged.tenantId || activeTenantId, { ...merged });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Updated Safety Incident', 'SafetyIncident', id, prev.status, merged.status);
         notify('success', `Incident marked as ${merged.status}.`);
       } catch (err) {
@@ -3761,6 +4111,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await setDoc(doc(db, 'milestoneClaims', id), record);
         }
         setMilestoneClaims((prev) => [record, ...prev]);
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncMilestoneClaim(activeTenantId, { ...record });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Submitted Milestone Claim', 'MilestoneClaim', id, '', `${record.claimantName} (${record.claimAmount})`);
         notify('success', 'Milestone claim submitted for valuation.');
         return id;
@@ -3780,6 +4135,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.description !== undefined ? { description: data.description.trim() } : {}),
         ...(data.claimAmount !== undefined ? { claimAmount: Number(data.claimAmount) } : {}),
+        ...(data.linkedPaymentCertificateId !== undefined
+          ? { linkedPaymentCertificateId: data.linkedPaymentCertificateId.trim() }
+          : {}),
         updatedAt: nowIso,
       };
       const merged: MilestoneClaim = {
@@ -3793,6 +4151,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await updateDoc(doc(db, 'milestoneClaims', id), patch as Record<string, unknown>);
         }
         setMilestoneClaims((list) => list.map((c) => (c.id === id ? merged : c)));
+        if (authProvider !== 'demo') {
+          const syncFn = laragonMysqlService.syncMilestoneClaim(merged.tenantId || activeTenantId, { ...merged });
+          if (authProvider === 'laragon') await syncFn;
+          else void syncFn.catch(() => {});
+        }
         await addAuditLog('Updated Milestone Claim', 'MilestoneClaim', id, prev.status, merged.status);
         notify('success', `Claim updated to ${merged.status}.`);
       } catch (err) {
@@ -3848,6 +4211,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (patch.platformRole !== undefined && !isMasterAdmin) {
         notify('error', 'Only the Master Admin can assign or revoke platform sub-roles.');
         return;
+      }
+      if (patch.accountStatus === 'Active' && existing.accountStatus !== 'Active' && !isPlatformUser) {
+        const targetTenantId = existing.tenantId || GOV_TENANT_ID;
+        const targetTenant = tenants.find((t) => t.id === targetTenantId);
+        const activeSeats = Math.max(
+          allUsersAdminList.filter((u) => inTenant(u, targetTenantId) && u.accountStatus === 'Active').length,
+          allTeamDirectory.filter((d) => inTenant(d, targetTenantId) && d.accountStatus === 'Active').length
+        );
+        const maxSeats = targetTenant?.maxUsers || 50;
+        if (activeSeats >= maxSeats) {
+          notify('error', `Seat limit reached (${activeSeats}/${maxSeats} active seats). Upgrade your plan before activating another user.`);
+          return;
+        }
       }
       const nowIso = new Date().toISOString();
       const updated: UserProfile = { ...existing, ...patch, updatedAt: nowIso };
@@ -4005,6 +4381,240 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [activePlatformRole, authProvider, removeTenantLocal, addAuditLog, notify]
+  );
+
+  const simulatePlanCheckout = useCallback(
+    async (params: {
+      tenantId?: string;
+      plan: TenantPlan;
+      cycle: BillingCycle;
+      outcome: DemoCheckoutOutcome;
+      channel: BillingPaymentChannel;
+      billingEmail?: string;
+    }): Promise<BillingInvoice | null> => {
+      if (!profile) return null;
+      const canBillingManage =
+        platformRoleHasPermission(activePlatformRole, 'platform.billing.manage') ||
+        roleHasPermission(activeRole, 'billing.manage');
+      if (!canBillingManage) {
+        notify('error', 'Only Administrators, Finance, or Platform Billing can process plan changes.');
+        return null;
+      }
+      const targetTenant =
+        tenants.find((t) => t.id === (params.tenantId || activeTenantId)) || activeTenant;
+      const { invoice, tenantPatch } = buildDemoCheckoutArtifacts({
+        tenant: targetTenant,
+        plan: params.plan,
+        cycle: params.cycle,
+        outcome: params.outcome,
+        channel: params.channel,
+        billingEmail: params.billingEmail,
+        actorUid: currentUserId || profile.uid,
+        actorName: profile.name,
+      });
+
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'billingInvoices', invoice.id), invoice);
+          if (tenantPatch) {
+            await setDoc(doc(db, 'tenants', targetTenant.id), { ...targetTenant, ...tenantPatch }, { merge: true });
+          }
+        }
+        setBillingInvoices((prev) => [invoice, ...prev]);
+        if (tenantPatch) {
+          upsertTenantLocal({ ...targetTenant, ...tenantPatch });
+        }
+        await addAuditLog(
+          `Demo Billing (${invoice.status})`,
+          'BillingInvoice',
+          invoice.id,
+          `${targetTenant.plan || 'Trial'} (${targetTenant.status || 'Active'})`,
+          `${invoice.invoiceNumber} · ${invoice.plan} ${invoice.cycle} · ${invoice.status}`
+        );
+        if (invoice.status === 'Paid') {
+          notify('success', `Demo payment confirmed (${invoice.invoiceNumber}). ${targetTenant.shortName} is now on ${invoice.plan}.`);
+        } else if (invoice.status === 'Pending') {
+          notify('info', `Transfer submitted (${invoice.invoiceNumber}). Awaiting Platform Billing confirmation.`);
+        } else {
+          notify('error', `Simulated payment failed (${invoice.invoiceNumber}). Retry from Invoice History.`);
+        }
+        return invoice;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `billingInvoices/${invoice.id}`);
+        return null;
+      }
+    },
+    [
+      profile,
+      activePlatformRole,
+      activeRole,
+      tenants,
+      activeTenantId,
+      activeTenant,
+      currentUserId,
+      authProvider,
+      upsertTenantLocal,
+      addAuditLog,
+      notify,
+    ]
+  );
+
+  const updateBillingInvoiceStatus = useCallback(
+    async (
+      invoiceId: string,
+      status: BillingInvoiceStatus,
+      opts?: { paymentChannel?: BillingPaymentChannel; notes?: string }
+    ) => {
+      const existing = allBillingInvoices.find((inv) => inv.id === invoiceId);
+      if (!existing) return;
+      const nowIso = new Date().toISOString();
+      const updated: BillingInvoice = {
+        ...existing,
+        status,
+        paymentChannel: opts?.paymentChannel || existing.paymentChannel,
+        notes: opts?.notes ?? existing.notes,
+        ...(status === 'Paid' ? { paidAt: nowIso } : {}),
+      };
+      const targetTenant = tenants.find((t) => t.id === existing.tenantId);
+      let tenantUpdated: Tenant | null = null;
+      if (status === 'Paid' && targetTenant) {
+        const spec = getPlanSpec(existing.plan);
+        tenantUpdated = {
+          ...targetTenant,
+          plan: existing.plan,
+          status: existing.plan === 'Trial' ? 'Trial' : 'Active',
+          maxUsers: spec.maxUsers,
+          maxProjects: spec.maxProjects,
+          billingCycle: existing.cycle,
+          currentPeriodEnd: computePeriodEndIso(existing.cycle),
+          autoRenew: true,
+        };
+      }
+      try {
+        if (authProvider === 'firebase') {
+          await updateDoc(doc(db, 'billingInvoices', invoiceId), {
+            status: updated.status,
+            paymentChannel: updated.paymentChannel,
+            notes: updated.notes || '',
+            ...(updated.paidAt ? { paidAt: updated.paidAt } : {}),
+          });
+          if (tenantUpdated) {
+            await setDoc(doc(db, 'tenants', tenantUpdated.id), tenantUpdated, { merge: true });
+          }
+        }
+        setBillingInvoices((prev) => prev.map((x) => (x.id === invoiceId ? updated : x)));
+        if (tenantUpdated) {
+          upsertTenantLocal(tenantUpdated);
+        }
+        await addAuditLog(
+          'Updated Demo Invoice',
+          'BillingInvoice',
+          invoiceId,
+          existing.status,
+          `${existing.invoiceNumber} -> ${status}`
+        );
+        notify(
+          status === 'Paid' ? 'success' : 'info',
+          `Invoice ${existing.invoiceNumber} marked ${status}${tenantUpdated ? ` · ${tenantUpdated.shortName} activated on ${tenantUpdated.plan}` : ''}.`
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `billingInvoices/${invoiceId}`);
+      }
+    },
+    [allBillingInvoices, tenants, authProvider, upsertTenantLocal, addAuditLog, notify]
+  );
+
+  const extendTenantTrial = useCallback(
+    async (tenantId: string, extraDays: number) => {
+      if (!platformRoleHasPermission(activePlatformRole, 'platform.billing.manage')) {
+        notify('error', 'Platform Billing privileges required to extend trials.');
+        return;
+      }
+      const target = tenants.find((t) => t.id === tenantId);
+      if (!target) return;
+      const baseMs = target.trialEndsAt ? Math.max(Date.now(), new Date(target.trialEndsAt).getTime()) : Date.now();
+      const nextEnd = new Date(baseMs + Math.max(1, extraDays) * 86400000).toISOString().slice(0, 10);
+      const updated: Tenant = { ...target, status: 'Trial', trialEndsAt: nextEnd };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'tenants', tenantId), updated, { merge: true });
+        }
+        upsertTenantLocal(updated);
+        await addAuditLog('Extended Organization Trial', 'Tenant', tenantId, target.trialEndsAt || 'None', `+${extraDays}d -> ${nextEnd}`);
+        notify('success', `Extended ${target.shortName} trial through ${nextEnd}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenantId}`);
+      }
+    },
+    [activePlatformRole, tenants, authProvider, upsertTenantLocal, addAuditLog, notify]
+  );
+
+  const issueManualBillingInvoice = useCallback(
+    async (params: {
+      tenantId: string;
+      plan: TenantPlan;
+      cycle: BillingCycle;
+      notes?: string;
+    }): Promise<BillingInvoice | null> => {
+      if (!platformRoleHasPermission(activePlatformRole, 'platform.billing.manage')) {
+        notify('error', 'Platform Billing privileges required to issue manual invoices.');
+        return null;
+      }
+      const target = tenants.find((t) => t.id === params.tenantId);
+      if (!target || !profile) return null;
+      const { invoice } = buildDemoCheckoutArtifacts({
+        tenant: target,
+        plan: params.plan,
+        cycle: params.cycle,
+        outcome: 'pending',
+        channel: 'Manual Invoice',
+        actorUid: currentUserId || profile.uid,
+        actorName: profile.name,
+      });
+      if (params.notes?.trim()) {
+        invoice.notes = params.notes.trim().slice(0, 480);
+      }
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'billingInvoices', invoice.id), invoice);
+        }
+        setBillingInvoices((prev) => [invoice, ...prev]);
+        await addAuditLog('Issued Manual Demo Invoice', 'BillingInvoice', invoice.id, '', `${target.shortName} · ${invoice.invoiceNumber}`);
+        notify('success', `Issued ${invoice.invoiceNumber} to ${target.name}.`);
+        return invoice;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `billingInvoices/${invoice.id}`);
+        return null;
+      }
+    },
+    [activePlatformRole, tenants, profile, currentUserId, authProvider, addAuditLog, notify]
+  );
+
+  const setTenantSubscriptionStatus = useCallback(
+    async (tenantId: string, status: TenantStatus) => {
+      if (!platformRoleHasPermission(activePlatformRole, 'platform.billing.manage')) {
+        notify('error', 'Platform Billing privileges required to change subscription status.');
+        return;
+      }
+      const target = tenants.find((t) => t.id === tenantId);
+      if (!target) return;
+      if (tenantId === GOV_TENANT_ID && status === 'Suspended') {
+        notify('error', 'The primary Federal Infrastructure Authority workspace cannot be suspended.');
+        return;
+      }
+      const updated: Tenant = { ...target, status };
+      try {
+        if (authProvider === 'firebase') {
+          await setDoc(doc(db, 'tenants', tenantId), updated, { merge: true });
+        }
+        upsertTenantLocal(updated);
+        await addAuditLog('Updated Billing Status', 'Tenant', tenantId, target.status || 'Active', status);
+        notify(status === 'Suspended' ? 'info' : 'success', `${target.name} status set to ${status}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenantId}`);
+      }
+    },
+    [activePlatformRole, tenants, authProvider, upsertTenantLocal, addAuditLog, notify]
   );
 
   const saveSettings = useCallback(
@@ -4256,6 +4866,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     selectedSiteId,
     editingDraftLocalId,
     navigate,
+    workspaceAccessToken,
+    workspaceUserEmail,
+    setWorkspaceSession,
+    clearWorkspaceSession,
     projects,
     sites,
     activities,
@@ -4285,6 +4899,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     allTeamDirectory,
     allAuditLogs,
     allUsersAdminList,
+    billingInvoices,
+    allBillingInvoices,
+    tenantQuota,
     settings,
     projectMetricsMap,
     hasDemoData,
@@ -4356,6 +4973,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     createTenant,
     updateTenant,
     deleteTenant,
+    simulatePlanCheckout,
+    updateBillingInvoiceStatus,
+    extendTenantTrial,
+    issueManualBillingInvoice,
+    setTenantSubscriptionStatus,
     saveSettings,
     activePlatformRole,
     isPlatformUser,

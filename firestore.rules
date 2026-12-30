@@ -136,6 +136,40 @@ service cloud.firestore {
         : 'tenant-gov-ng';
     }
 
+    function isProjectScopedEnforcementActive() {
+      return (exists(/databases/$(database)/documents/settings/global) && get(/databases/$(database)/documents/settings/global).data.get('enforceProjectAssignment', false) == true)
+        || myRole() == 'Subcontractor';
+    }
+
+    function isAssignedToProject(projectId) {
+      return isPlatformStaff()
+        || myRole() in ['Administrator', 'Executive', 'External Auditor', 'Procurement Officer']
+        || !isProjectScopedEnforcementActive()
+        || !(hasProfile()
+            && ('assignedProjectIds' in get(userDocPath(request.auth.uid)).data)
+            && get(userDocPath(request.auth.uid)).data.assignedProjectIds.size() > 0)
+        || (projectId in get(userDocPath(request.auth.uid)).data.assignedProjectIds);
+    }
+
+    function isInvitedToTender(data) {
+      return isVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && ('invitedBidderEmails' in data)
+        && (request.auth.token.email.lower() in data.invitedBidderEmails);
+    }
+
+    function isTenderUnsealed(tenderId) {
+      return exists(/databases/$(database)/documents/tenders/$(tenderId))
+        && get(/databases/$(database)/documents/tenders/$(tenderId)).data.status in [
+          'Closed',
+          'Under Evaluation',
+          'Pending Award Approval',
+          'Awarded',
+          'Cancelled'
+        ];
+    }
+
     function docTenantMatches() {
       return isPlatformStaff() || (isOrgMember() && (
         ('tenantId' in resource.data && resource.data.tenantId == myTenantId()) ||
@@ -267,6 +301,19 @@ service cloud.firestore {
       ]);
     }
 
+    function isBillingViewer() {
+      return isPlatformStaff() || (isOrgMember() && myRole() in [
+        'Administrator',
+        'Finance',
+        'Executive',
+        'External Auditor'
+      ]);
+    }
+
+    function isBillingManager() {
+      return isPlatformEditor() || isAdmin() || (isOrgMember() && myRole() == 'Finance');
+    }
+
     function isNonEmptyStr(val, maxLen) {
       return val is string && val.size() >= 1 && val.size() <= maxLen;
     }
@@ -281,6 +328,15 @@ service cloud.firestore {
 
     function isOptBool(data, key) {
       return !(key in data) || (data[key] is bool);
+    }
+
+    function isSafeHttpUrl(data, key) {
+      return !(key in data)
+        || (data[key] is string && (
+          data[key].size() == 0
+          || data[key].matches('^https://.*')
+          || data[key].matches('^http://.*')
+        ));
     }
 
     function isValidRole(r) {
@@ -355,7 +411,12 @@ service cloud.firestore {
         && isOptNum(data, 'maxUsers')
         && isOptNum(data, 'maxProjects')
         && isOptStr(data, 'accentColor', 16)
-        && isOptStr(data, 'description', 400);
+        && isOptStr(data, 'description', 400)
+        && (!('billingCycle' in data) || data.billingCycle in ['Monthly', 'Annual'])
+        && isOptStr(data, 'trialEndsAt', 32)
+        && isOptStr(data, 'currentPeriodEnd', 32)
+        && isOptStr(data, 'billingEmail', 200)
+        && isOptBool(data, 'autoRenew');
     }
 
     function isValidProject(data) {
@@ -536,6 +597,8 @@ service cloud.firestore {
         && isNonEmptyStr(data.uploadDate, 32)
         && isOptStr(data, 'reference', 80)
         && isOptStr(data, 'fileName', 180)
+        && isOptStr(data, 'fileUrl', 500)
+        && isSafeHttpUrl(data, 'fileUrl')
         && isOptStr(data, 'uploadedByName', 160)
         && isOptStr(data, 'notes', 600);
     }
@@ -620,6 +683,7 @@ service cloud.firestore {
         && data.status in ['Valid', 'Expiring Soon', 'Expired']
         && isOptStr(data, 'tenantId', 64)
         && isOptStr(data, 'fileUrl', 500)
+        && isSafeHttpUrl(data, 'fileUrl')
         && isOptStr(data, 'updatedAt', 40)
         && isOptBool(data, 'isDemo');
     }
@@ -659,7 +723,7 @@ service cloud.firestore {
 
     function isValidMilestoneClaim(data) {
       return data.keys().hasAll(['projectId', 'claimantName', 'claimantUid', 'claimAmount', 'description', 'status', 'submittedAt'])
-        && data.keys().hasOnly(['id', 'tenantId', 'projectId', 'tenderId', 'claimantName', 'claimantUid', 'claimAmount', 'description', 'status', 'submittedAt', 'updatedAt', 'isDemo'])
+        && data.keys().hasOnly(['id', 'tenantId', 'projectId', 'tenderId', 'claimantName', 'claimantUid', 'claimAmount', 'description', 'status', 'linkedPaymentCertificateId', 'submittedAt', 'updatedAt', 'isDemo'])
         && isOptStr(data, 'id', 128)
         && isNonEmptyStr(data.projectId, 128)
         && isNonEmptyStr(data.claimantName, 160)
@@ -670,6 +734,7 @@ service cloud.firestore {
         && isNonEmptyStr(data.submittedAt, 40)
         && isOptStr(data, 'tenantId', 64)
         && isOptStr(data, 'tenderId', 128)
+        && isOptStr(data, 'linkedPaymentCertificateId', 128)
         && isOptStr(data, 'updatedAt', 40)
         && isOptBool(data, 'isDemo');
     }
@@ -768,6 +833,38 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidBillingInvoice(data) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'invoiceNumber', 'plan', 'cycle', 'amount',
+          'currency', 'status', 'mode', 'paymentChannel', 'reference', 'issuedAt', 'dueAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tenantId', 'tenantName', 'invoiceNumber', 'plan', 'cycle', 'amount',
+          'currency', 'status', 'mode', 'paymentChannel', 'reference', 'billingEmail',
+          'notes', 'issuedAt', 'dueAt', 'paidAt', 'createdByUid', 'createdByName', 'isDemo'
+        ])
+        && isNonEmptyStr(data.id, 128)
+        && isNonEmptyStr(data.tenantId, 64)
+        && isOptStr(data, 'tenantName', 160)
+        && isNonEmptyStr(data.invoiceNumber, 64)
+        && data.plan in ['Trial', 'Starter', 'Growth', 'Enterprise', 'Government']
+        && data.cycle in ['Monthly', 'Annual']
+        && data.amount is number && data.amount >= 0 && data.amount <= 1000000000
+        && data.currency in ['NGN', 'USD']
+        && data.status in ['Paid', 'Pending', 'Overdue', 'Failed', 'Void']
+        && data.mode == 'Demo Sandbox'
+        && data.paymentChannel in ['Demo Card', 'Simulated Bank Transfer', 'Manual Invoice']
+        && isNonEmptyStr(data.reference, 80)
+        && isOptStr(data, 'billingEmail', 200)
+        && isOptStr(data, 'notes', 500)
+        && isNonEmptyStr(data.issuedAt, 40)
+        && isNonEmptyStr(data.dueAt, 40)
+        && isOptStr(data, 'paidAt', 40)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdByName', 160)
+        && isOptBool(data, 'isDemo');
+    }
+
     // Users (contains PII email -> strictly tenant-isolated for org admins; cross-tenant for platform staff)
     match /users/{userId} {
       allow get: if isValidId(userId) && isVerified() && (
@@ -797,12 +894,21 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isMasterAdmin();
     }
 
-    // Tenants registry (managed by Master Admin & Platform Operations/Billing)
+    // Tenants registry (managed by Master Admin & Platform Operations/Billing; tenant Admin/Finance may apply demo plan upgrades to their own org)
     match /tenants/{tenantId} {
       allow get: if isValidId(tenantId) && isVerified() && (isPlatformStaff() || tenantId == myTenantId());
       allow list: if isVerified() && (isPlatformStaff() || resource.data.id == myTenantId());
       allow create: if isValidId(tenantId) && isPlatformOpsOrMaster() && isValidTenant(incoming()) && incoming().id == tenantId;
-      allow update: if isValidId(tenantId) && isPlatformEditor() && isValidTenant(incoming()) && incoming().id == tenantId;
+      allow update: if isValidId(tenantId) && isValidTenant(incoming()) && incoming().id == tenantId && incoming().id == existing().id && (
+        isPlatformEditor() ||
+        ((isAdmin() || (isOrgMember() && myRole() == 'Finance'))
+          && tenantId == myTenantId()
+          && incoming().sectorType == existing().sectorType
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'plan', 'status', 'maxUsers', 'maxProjects',
+            'billingCycle', 'trialEndsAt', 'currentPeriodEnd', 'billingEmail', 'autoRenew'
+          ]))
+      );
       allow delete: if isValidId(tenantId) && isMasterAdmin();
     }
 
@@ -831,34 +937,34 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Projects (strictly tenant-isolated; cross-tenant read only for platform staff)
+    // Projects (strictly tenant-isolated + optional project assignment scoping; cross-tenant read only for platform staff)
     // Executive & Admin may also create a project when converting an awarded tender.
     match /projects/{projectId} {
-      allow get: if isValidId(projectId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
+      allow get: if isValidId(projectId) && docTenantMatches() && isAssignedToProject(projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(projectId));
       allow create: if isValidId(projectId) && (isManagerOrAdmin() || isTenderAwardApprover()) && incomingTenantMatches() && isValidProject(incoming());
-      allow update: if isValidId(projectId) && isManagerOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidProject(incoming()) && incoming().ownerId == existing().ownerId;
+      allow update: if isValidId(projectId) && isManagerOrAdmin() && docTenantMatches() && isAssignedToProject(projectId) && incomingTenantMatches() && isValidProject(incoming()) && incoming().ownerId == existing().ownerId;
       allow delete: if isValidId(projectId) && isAdmin() && docTenantMatches();
     }
 
-    // Sites (tenant-isolated)
+    // Sites (tenant-isolated + project assignment scoping)
     match /sites/{siteId} {
-      allow get: if isValidId(siteId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(siteId) && isManagerOrAdmin() && incomingTenantMatches() && isValidSite(incoming());
-      allow update: if isValidId(siteId) && docTenantMatches() && incomingTenantMatches() && isValidSite(incoming()) && incoming().projectId == existing().projectId && (
+      allow get: if isValidId(siteId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(siteId) && isManagerOrAdmin() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidSite(incoming());
+      allow update: if isValidId(siteId) && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidSite(incoming()) && incoming().projectId == existing().projectId && (
         isManagerOrAdmin() ||
         (isNotExecutive() && incoming().diff(existing()).affectedKeys().hasOnly(['lastReportDate', 'updatedAt']))
       );
       allow delete: if isValidId(siteId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Weighted Activities (tenant-isolated)
+    // Weighted Activities (tenant-isolated + project assignment scoping)
     match /activities/{activityId} {
-      allow get: if isValidId(activityId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(activityId) && isManagerOrAdmin() && incomingTenantMatches() && isValidActivity(incoming());
-      allow update: if isValidId(activityId) && docTenantMatches() && incomingTenantMatches() && isValidActivity(incoming()) && incoming().projectId == existing().projectId && (
+      allow get: if isValidId(activityId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(activityId) && isManagerOrAdmin() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidActivity(incoming());
+      allow update: if isValidId(activityId) && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidActivity(incoming()) && incoming().projectId == existing().projectId && (
         isManagerOrAdmin() ||
         (isReviewer() && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'actualProgress', 'updatedAt'])) ||
         (isNotExecutive() && incoming().diff(existing()).affectedKeys().hasOnly(['actualProgress', 'verificationStatus', 'updatedAt']) && incoming().verificationStatus == 'Pending Verification')
@@ -866,12 +972,12 @@ service cloud.firestore {
       allow delete: if isValidId(activityId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Field Reports (tenant-isolated)
+    // Field Reports (tenant-isolated + project assignment scoping)
     match /fieldReports/{reportId} {
-      allow get: if isValidId(reportId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(reportId) && isFieldContributor() && incomingTenantMatches() && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
-      allow update: if isValidId(reportId) && docTenantMatches() && incomingTenantMatches() && isValidFieldReport(incoming()) && incoming().projectId == existing().projectId && incoming().reporterUid == existing().reporterUid && (
+      allow get: if isValidId(reportId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(reportId) && isFieldContributor() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidFieldReport(incoming()) && (incoming().reporterUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(reportId) && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidFieldReport(incoming()) && incoming().projectId == existing().projectId && incoming().reporterUid == existing().reporterUid && (
         isAdmin() ||
         isQualityReviewer() ||
         (existing().reporterUid == request.auth.uid && existing().submissionStatus in ['Draft', 'Pending sync', 'Requires clarification', 'Sync failed'])
@@ -879,78 +985,87 @@ service cloud.firestore {
       allow delete: if isValidId(reportId) && docTenantMatches() && (isAdmin() || (existing().reporterUid == request.auth.uid && existing().submissionStatus == 'Draft'));
     }
 
-    // Evidence (tenant-isolated)
+    // Evidence (tenant-isolated + project assignment scoping)
     match /evidence/{evidenceId} {
-      allow get: if isValidId(evidenceId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(evidenceId) && isFieldContributor() && incomingTenantMatches() && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
-      allow update: if isValidId(evidenceId) && isQualityReviewer() && docTenantMatches() && incomingTenantMatches() && isValidEvidence(incoming()) && incoming().projectId == existing().projectId && incoming().uploaderUid == existing().uploaderUid;
+      allow get: if isValidId(evidenceId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(evidenceId) && isFieldContributor() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidEvidence(incoming()) && (incoming().uploaderUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(evidenceId) && isQualityReviewer() && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidEvidence(incoming()) && incoming().projectId == existing().projectId && incoming().uploaderUid == existing().uploaderUid;
       allow delete: if isValidId(evidenceId) && isAdmin() && docTenantMatches();
     }
 
-    // Risks (tenant-isolated)
+    // Risks (tenant-isolated + project assignment scoping)
     match /risks/{riskId} {
-      allow get: if isValidId(riskId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(riskId) && isFieldContributor() && incomingTenantMatches() && isValidRisk(incoming());
-      allow update: if isValidId(riskId) && isFieldContributor() && docTenantMatches() && incomingTenantMatches() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(riskId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(riskId) && isFieldContributor() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidRisk(incoming());
+      allow update: if isValidId(riskId) && isFieldContributor() && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidRisk(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(riskId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Issues (tenant-isolated)
+    // Issues (tenant-isolated + project assignment scoping)
     match /issues/{issueId} {
-      allow get: if isValidId(issueId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(issueId) && isFieldContributor() && incomingTenantMatches() && isValidIssue(incoming());
-      allow update: if isValidId(issueId) && isFieldContributor() && docTenantMatches() && incomingTenantMatches() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(issueId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(issueId) && isFieldContributor() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidIssue(incoming());
+      allow update: if isValidId(issueId) && isFieldContributor() && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidIssue(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(issueId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Inspections (tenant-isolated)
+    // Inspections (tenant-isolated + project assignment scoping)
     match /inspections/{inspectionId} {
-      allow get: if isValidId(inspectionId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(inspectionId) && isFieldContributor() && incomingTenantMatches() && isValidInspection(incoming());
-      allow update: if isValidId(inspectionId) && isInspectionReviewer() && docTenantMatches() && incomingTenantMatches() && isValidInspection(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(inspectionId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(inspectionId) && isFieldContributor() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidInspection(incoming());
+      allow update: if isValidId(inspectionId) && isInspectionReviewer() && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidInspection(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(inspectionId) && isAdmin() && docTenantMatches();
     }
 
-    // Consultant / Architect Instructions (tenant-isolated)
+    // Consultant / Architect Instructions (tenant-isolated + project assignment scoping)
     match /instructions/{instructionId} {
-      allow get: if isValidId(instructionId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(instructionId) && isReviewer() && incomingTenantMatches() && isValidInstruction(incoming());
-      allow update: if isValidId(instructionId) && isFieldContributor() && docTenantMatches() && incomingTenantMatches() && isValidInstruction(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(instructionId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(instructionId) && isReviewer() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidInstruction(incoming());
+      allow update: if isValidId(instructionId) && isFieldContributor() && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidInstruction(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(instructionId) && isAdmin() && docTenantMatches();
     }
 
-    // Payment Certificates / Milestone Drawdowns (tenant-isolated, restricted to finance-viewing roles)
+    // Payment Certificates / Milestone Drawdowns (tenant-isolated, finance roles + project scoping)
     match /paymentCertificates/{certificateId} {
-      allow get: if isValidId(certificateId) && isFinanceViewer() && docTenantMatches();
-      allow list: if isPlatformStaff() || (isFinanceViewer() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(certificateId) && isFinanceOrAdmin() && incomingTenantMatches() && isValidPayment(incoming());
-      allow update: if isValidId(certificateId) && isFinanceOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidPayment(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(certificateId) && isFinanceViewer() && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isFinanceViewer() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(certificateId) && isFinanceOrAdmin() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidPayment(incoming());
+      allow update: if isValidId(certificateId) && isFinanceOrAdmin() && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidPayment(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(certificateId) && isAdmin() && docTenantMatches();
     }
 
-    // Variations / Change Orders (tenant-isolated, restricted to finance-viewing roles)
+    // Variations / Change Orders (tenant-isolated, finance roles + project scoping)
     match /variations/{variationId} {
-      allow get: if isValidId(variationId) && isFinanceViewer() && docTenantMatches();
-      allow list: if isPlatformStaff() || (isFinanceViewer() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(variationId) && isFinanceOrAdmin() && incomingTenantMatches() && isValidVariation(incoming());
-      allow update: if isValidId(variationId) && isFinanceOrAdmin() && docTenantMatches() && incomingTenantMatches() && isValidVariation(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(variationId) && isFinanceViewer() && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isFinanceViewer() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(variationId) && isFinanceOrAdmin() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidVariation(incoming());
+      allow update: if isValidId(variationId) && isFinanceOrAdmin() && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidVariation(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(variationId) && isAdmin() && docTenantMatches();
     }
 
-    // Procurement Tenders / RFPs (tenant-isolated; Subcontractors see only published tenders)
+    // Procurement Tenders / RFPs (tenant-isolated; Subcontractors see Open published tenders OR explicitly invited published tenders)
     match /tenders/{tenderId} {
       allow get: if isValidId(tenderId) && docTenantMatches() && (
         isTenderInternalViewer() ||
-        (isTenderBidder() && resource.data.status != 'Draft')
+        (isTenderBidder() && resource.data.status != 'Draft' && (
+          resource.data.visibility == 'Open' || isInvitedToTender(resource.data)
+        ))
       );
       allow list: if isPlatformStaff()
         || (isTenderInternalViewer() && resource.data.tenantId == myTenantId())
-        || (isTenderBidder() && resource.data.tenantId == myTenantId() && resource.data.status in ['Open for Bids', 'Closed', 'Under Evaluation', 'Pending Award Approval', 'Awarded']);
+        || (isTenderBidder()
+            && resource.data.tenantId == myTenantId()
+            && resource.data.visibility == 'Open'
+            && resource.data.status in ['Open for Bids', 'Closed', 'Under Evaluation', 'Pending Award Approval', 'Awarded'])
+        || (isTenderBidder()
+            && resource.data.tenantId == myTenantId()
+            && resource.data.status != 'Draft'
+            && isInvitedToTender(resource.data));
       allow create: if isValidId(tenderId) && isTenderManager() && incomingTenantMatches() && isValidTender(incoming()) && incoming().createdByUid == request.auth.uid;
       allow update: if isValidId(tenderId) && docTenantMatches() && incomingTenantMatches() && isValidTender(incoming()) && incoming().createdByUid == existing().createdByUid && (
         isAdmin() ||
@@ -965,14 +1080,15 @@ service cloud.firestore {
       allow delete: if isValidId(tenderId) && isAdmin() && docTenantMatches();
     }
 
-    // Sealed Tender Bids (Subcontractors strictly see & edit ONLY their own bid)
+    // Sealed Tender Bids (internal viewers may only read bids once parent tender is unsealed; Subcontractors strictly see & edit ONLY their own bid)
     match /bids/{bidId} {
       allow get: if isValidId(bidId) && docTenantMatches() && (
-        isTenderInternalViewer() ||
+        isPlatformStaff() ||
+        (isTenderInternalViewer() && isTenderUnsealed(resource.data.tenderId)) ||
         (isTenderBidder() && resource.data.bidderUid == request.auth.uid)
       );
       allow list: if isPlatformStaff()
-        || (isTenderInternalViewer() && resource.data.tenantId == myTenantId())
+        || (isTenderInternalViewer() && resource.data.tenantId == myTenantId() && isTenderUnsealed(resource.data.tenderId))
         || (isTenderBidder() && resource.data.tenantId == myTenantId() && resource.data.bidderUid == request.auth.uid);
       allow create: if isValidId(bidId) && incomingTenantMatches() && isValidTenderBid(incoming()) && incoming().submittedByUid == request.auth.uid && (
         (isTenderManager() && incoming().isLoggedInternally == true) ||
@@ -983,7 +1099,11 @@ service cloud.firestore {
           && !('technicalScore' in incoming())
           && !('financialScore' in incoming())
           && exists(/databases/$(database)/documents/tenders/$(incoming().tenderId))
-          && get(/databases/$(database)/documents/tenders/$(incoming().tenderId)).data.status == 'Open for Bids')
+          && get(/databases/$(database)/documents/tenders/$(incoming().tenderId)).data.status == 'Open for Bids'
+          && (
+            get(/databases/$(database)/documents/tenders/$(incoming().tenderId)).data.visibility == 'Open' ||
+            isInvitedToTender(get(/databases/$(database)/documents/tenders/$(incoming().tenderId)).data)
+          ))
       );
       allow update: if isValidId(bidId) && docTenantMatches() && incomingTenantMatches() && isValidTenderBid(incoming())
         && incoming().tenderId == existing().tenderId
@@ -1027,12 +1147,12 @@ service cloud.firestore {
       allow delete: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Site Visitors (tenant-isolated)
+    // Site Visitors (tenant-isolated + project assignment scoping)
     match /siteVisitors/{visitorId} {
-      allow get: if isValidId(visitorId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(visitorId) && isFieldContributor() && incomingTenantMatches() && isValidSiteVisitor(incoming());
-      allow update: if isValidId(visitorId) && (isManagerOrAdmin() || isFieldContributor()) && docTenantMatches() && incomingTenantMatches() && isValidSiteVisitor(incoming())
+      allow get: if isValidId(visitorId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(visitorId) && isFieldContributor() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidSiteVisitor(incoming());
+      allow update: if isValidId(visitorId) && (isManagerOrAdmin() || isFieldContributor()) && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidSiteVisitor(incoming())
         && incoming().projectId == existing().projectId
         && incoming().siteId == existing().siteId
         && incoming().tenantId == existing().tenantId
@@ -1040,42 +1160,43 @@ service cloud.firestore {
       allow delete: if isValidId(visitorId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Safety Incidents (tenant-isolated; Resolved incidents are locked)
+    // Safety Incidents (tenant-isolated + project assignment scoping; only HSE/QA/PM/Consultant/Admin may mark Resolved; Resolved incidents are locked)
     match /safetyIncidents/{incidentId} {
-      allow get: if isValidId(incidentId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(incidentId) && isFieldContributor() && incomingTenantMatches() && isValidSafetyIncident(incoming())
+      allow get: if isValidId(incidentId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(incidentId) && isFieldContributor() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidSafetyIncident(incoming())
         && (isInspectionReviewer() || incoming().status == 'Open');
-      allow update: if isValidId(incidentId) && (isInspectionReviewer() || isFieldContributor()) && docTenantMatches() && incomingTenantMatches() && isValidSafetyIncident(incoming())
+      allow update: if isValidId(incidentId) && (isInspectionReviewer() || isFieldContributor()) && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidSafetyIncident(incoming())
         && incoming().projectId == existing().projectId
         && incoming().siteId == existing().siteId
         && incoming().tenantId == existing().tenantId
         && existing().status != 'Resolved'
+        && (incoming().status != 'Resolved' || isInspectionReviewer())
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'correctiveAction', 'severity', 'description']);
       allow delete: if isValidId(incidentId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Milestone Claims (tenant-isolated; Subcontractors strictly see & edit ONLY their own; Paid/Rejected locked)
+    // Milestone Claims (tenant-isolated + project assignment scoping; Subcontractors strictly see & edit ONLY their own; Paid/Rejected locked)
     match /milestoneClaims/{claimId} {
-      allow get: if isValidId(claimId) && docTenantMatches() && (
+      allow get: if isValidId(claimId) && docTenantMatches() && isAssignedToProject(resource.data.projectId) && (
         isClaimInternalViewer() ||
         (isTenderBidder() && existing().claimantUid == request.auth.uid)
       );
       allow list: if isPlatformStaff()
-        || (isClaimInternalViewer() && resource.data.tenantId == myTenantId())
-        || (isTenderBidder() && resource.data.tenantId == myTenantId() && resource.data.claimantUid == request.auth.uid);
-      allow create: if isValidId(claimId) && isOrgMember() && incomingTenantMatches() && isValidMilestoneClaim(incoming()) && (
+        || (isClaimInternalViewer() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId))
+        || (isTenderBidder() && resource.data.tenantId == myTenantId() && resource.data.claimantUid == request.auth.uid && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(claimId) && isOrgMember() && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidMilestoneClaim(incoming()) && (
         isFinanceOrAdmin() ||
         isManagerOrAdmin() ||
         (incoming().claimantUid == request.auth.uid && incoming().status in ['Draft', 'Submitted'])
       );
-      allow update: if isValidId(claimId) && docTenantMatches() && incomingTenantMatches() && isValidMilestoneClaim(incoming())
+      allow update: if isValidId(claimId) && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidMilestoneClaim(incoming())
         && incoming().projectId == existing().projectId
         && incoming().claimantUid == existing().claimantUid
         && incoming().tenantId == existing().tenantId
         && !(existing().status in ['Paid', 'Rejected'])
         && (
-          (isFinanceOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'description', 'claimAmount', 'updatedAt'])) ||
+          (isFinanceOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'description', 'claimAmount', 'linkedPaymentCertificateId', 'updatedAt'])) ||
           (request.auth.uid == existing().claimantUid && existing().status in ['Draft', 'Submitted'] && incoming().status in ['Draft', 'Submitted'] && incoming().diff(existing()).affectedKeys().hasOnly(['claimAmount', 'description', 'status', 'updatedAt']))
         );
       allow delete: if isValidId(claimId) && docTenantMatches() && (
@@ -1084,12 +1205,12 @@ service cloud.firestore {
       );
     }
 
-    // Project Documents (tenant-isolated)
+    // Project Documents (tenant-isolated + project assignment scoping)
     match /documents/{docId} {
-      allow get: if isValidId(docId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(docId) && (isNotExecutive() || isDocumentManager()) && incomingTenantMatches() && isValidDocument(incoming());
-      allow update: if isValidId(docId) && (isManagerOrAdmin() || isDocumentManager()) && docTenantMatches() && incomingTenantMatches() && isValidDocument(incoming()) && incoming().projectId == existing().projectId;
+      allow get: if isValidId(docId) && docTenantMatches() && isAssignedToProject(resource.data.projectId);
+      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId() && isAssignedToProject(resource.data.projectId));
+      allow create: if isValidId(docId) && (isNotExecutive() || isDocumentManager()) && incomingTenantMatches() && isAssignedToProject(incoming().projectId) && isValidDocument(incoming());
+      allow update: if isValidId(docId) && (isManagerOrAdmin() || isDocumentManager()) && docTenantMatches() && isAssignedToProject(existing().projectId) && incomingTenantMatches() && isValidDocument(incoming()) && incoming().projectId == existing().projectId;
       allow delete: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches();
     }
 
@@ -1233,6 +1354,31 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && (isDemoAdmin() || incoming().targetUid == request.auth.uid);
       allow update, delete: if false;
+    }
+
+    // Tenant subscription demo invoices (scoped to tenant Finance/Admin or Platform Staff)
+    match /billingInvoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (isPlatformStaff() || (isBillingViewer() && docTenantMatches()));
+      allow list: if isPlatformStaff() || (isBillingViewer() && resource.data.tenantId == myTenantId());
+      allow create: if isValidId(invoiceId) && isValidBillingInvoice(incoming()) && incoming().id == invoiceId && (
+        isPlatformEditor() ||
+        (isBillingManager() && incomingTenantMatches())
+      );
+      allow update: if isValidId(invoiceId)
+        && isValidBillingInvoice(incoming())
+        && incoming().id == invoiceId
+        && incoming().tenantId == existing().tenantId
+        && incoming().invoiceNumber == existing().invoiceNumber
+        && (
+          isPlatformEditor() ||
+          (isBillingManager()
+            && docTenantMatches()
+            && existing().status in ['Pending', 'Failed', 'Overdue']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentChannel', 'paidAt', 'reference', 'notes'
+            ]))
+        );
+      allow delete: if isValidId(invoiceId) && isMasterAdmin();
     }
   }
 }

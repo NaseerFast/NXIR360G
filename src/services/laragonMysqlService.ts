@@ -1,5 +1,7 @@
 // src/services/laragonMysqlService.ts
 
+import type { PlatformRole, UserRole } from '../types';
+
 export type BridgeConnectionMode = 'CONNECTED_LIVE' | 'PREVIEW_FALLBACK';
 
 export interface MirrorErrorEntry {
@@ -9,7 +11,17 @@ export interface MirrorErrorEntry {
 }
 
 export interface MirrorModuleDescriptor {
-  route: 'tenants' | 'projects' | 'field-reports' | 'commercial' | 'audit-logs';
+  route:
+    | 'tenants'
+    | 'projects'
+    | 'field-reports'
+    | 'commercial'
+    | 'audit-logs'
+    | 'tenders'
+    | 'compliance-docs'
+    | 'site-visitors'
+    | 'safety-incidents'
+    | 'milestone-claims';
   label: string;
   direction: string;
 }
@@ -19,6 +31,11 @@ export const SYNCED_MIRROR_MODULES: readonly MirrorModuleDescriptor[] = [
   { route: 'projects', label: 'Projects', direction: 'Firestore → MySQL on create/update (no deletes)' },
   { route: 'field-reports', label: 'Field Reports', direction: 'Firestore → MySQL on submit/review (metadata)' },
   { route: 'commercial', label: 'Commercial (IPCs & Variations)', direction: 'Firestore → MySQL on create/update' },
+  { route: 'tenders', label: 'Tenders & Awards', direction: 'Firestore → MySQL on create/update' },
+  { route: 'compliance-docs', label: 'Compliance Vault', direction: 'Firestore → MySQL on create/update' },
+  { route: 'site-visitors', label: 'Site Visitors', direction: 'Firestore → MySQL on check-in/out' },
+  { route: 'safety-incidents', label: 'Safety Incidents', direction: 'Firestore → MySQL on report/update' },
+  { route: 'milestone-claims', label: 'Milestone Claims', direction: 'Firestore → MySQL on submit/valuation' },
   { route: 'audit-logs', label: 'Audit Logs', direction: 'Firestore → MySQL append-only mirror' },
 ] as const;
 
@@ -140,8 +157,8 @@ export interface LaragonAuthUser {
   uid: string;
   name: string;
   email: string;
-  role: 'Administrator' | 'Executive' | 'Project Manager' | 'Site Engineer' | 'Consultant' | 'Finance';
-  platformRole?: 'None' | 'Master Admin' | 'Platform Operations' | 'Platform Support' | 'Platform Billing' | 'Platform Auditor';
+  role: UserRole;
+  platformRole?: PlatformRole;
   organisation: string;
   tenantId: string;
   accountStatus: 'Active' | 'Suspended' | 'Pending';
@@ -699,6 +716,26 @@ class LaragonMysqlService {
 
   public async getAuditLogs(tenantId: string) {
     return this.request<AuditLogPayload[]>('audit-logs', { method: 'GET', tenantId });
+  }
+
+  public async syncTender(tenantId: string, tender: Record<string, unknown>) {
+    return this.request('tenders', { method: 'POST', tenantId, body: tender });
+  }
+
+  public async syncComplianceDoc(tenantId: string, docItem: Record<string, unknown>) {
+    return this.request('compliance-docs', { method: 'POST', tenantId, body: docItem });
+  }
+
+  public async syncSiteVisitor(tenantId: string, visitor: Record<string, unknown>) {
+    return this.request('site-visitors', { method: 'POST', tenantId, body: visitor });
+  }
+
+  public async syncSafetyIncident(tenantId: string, incident: Record<string, unknown>) {
+    return this.request('safety-incidents', { method: 'POST', tenantId, body: incident });
+  }
+
+  public async syncMilestoneClaim(tenantId: string, claim: Record<string, unknown>) {
+    return this.request('milestone-claims', { method: 'POST', tenantId, body: claim });
   }
 }
 

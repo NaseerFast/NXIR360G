@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Plus, Camera, Trash2, ExternalLink, Edit3, MapPin, CalendarRange, TrendingUp, UserCheck } from 'lucide-react';
+import { ArrowLeft, Plus, Camera, Trash2, ExternalLink, Edit3, MapPin, CalendarRange, TrendingUp, UserCheck, Upload } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import type { SiteStatus, ActivityVerificationStatus, ProjectStatus } from '../types';
 import { formatNaira, isDatePast } from '../utils/calculations';
+import { sanitizeStorageSegment, uploadFileToStorage } from '../services/storageService';
 import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader, ProgressBar, SafeImage, StatusTag } from './ui/Primitives';
 
 const TABS = [
@@ -46,6 +47,9 @@ export function ProjectDetailsView() {
     canReviewReports,
     canAdmin,
     profile,
+    authProvider,
+    isOnline,
+    notify,
     createSite,
     createActivity,
     updateActivity,
@@ -54,7 +58,7 @@ export function ProjectDetailsView() {
     deleteProject,
     navigate,
   } = useApp();
-  const { terms } = useTenant();
+  const { activeTenant, terms } = useTenant();
 
   const [tab, setTab] = useState<ProjectTab>('Overview');
   const [activityFilterForEvidence, setActivityFilterForEvidence] = useState<string>('ALL');
@@ -92,7 +96,8 @@ export function ProjectDetailsView() {
     plannedProgress: '0',
     actualProgress: '0',
   });
-  const [docForm, setDocForm] = useState({ title: '', category: 'Drawings & Technical', reference: '', fileName: '', notes: '' });
+  const [docForm, setDocForm] = useState({ title: '', category: 'Drawings & Technical', reference: '', fileName: '', fileUrl: '', notes: '' });
+  const [uploadingDocFile, setUploadingDocFile] = useState(false);
 
   const metrics = project ? projectMetricsMap[project.id] : undefined;
   const pSites = useMemo(() => (project ? sites.filter((s) => s.projectId === project.id) : []), [sites, project]);
@@ -754,10 +759,23 @@ export function ProjectDetailsView() {
           <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
             {pDocs.map((d) => (
               <div key={d.id} className="p-4 flex items-center justify-between gap-3 text-xs">
-                <div>
+                <div className="min-w-0">
                   <div className="font-semibold text-slate-900">{d.title}</div>
-                  <div className="text-slate-500 mt-0.5">
-                    {d.category} · Ref {d.reference} · {d.fileName} · {d.uploadedByName}
+                  <div className="text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span>
+                      {d.category} · Ref {d.reference} · {d.fileName} · {d.uploadedByName}
+                    </span>
+                    {d.fileUrl && /^https?:\/\//i.test(d.fileUrl) && (
+                      <a
+                        href={d.fileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-sky-700 hover:underline font-medium"
+                      >
+                        Open
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
                   </div>
                 </div>
                 <span className="font-mono text-slate-500 shrink-0">{d.uploadDate}</span>
@@ -885,16 +903,23 @@ export function ProjectDetailsView() {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!docForm.title.trim()) return;
+            const trimmedUrl = docForm.fileUrl.trim();
+            if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
+              notify('error', 'Document URL must begin with https:// or http://.');
+              return;
+            }
             await createDocument({
               projectId: project.id,
               title: docForm.title.trim(),
               category: docForm.category,
               reference: docForm.reference.trim() || 'DOC-REF',
               fileName: docForm.fileName.trim() || 'document.pdf',
+              ...(trimmedUrl ? { fileUrl: trimmedUrl } : {}),
               uploadedByName: profile?.name || 'User',
               uploadDate: new Date().toISOString().slice(0, 10),
               notes: docForm.notes.trim(),
             });
+            setDocForm({ title: '', category: 'Drawings & Technical', reference: '', fileName: '', fileUrl: '', notes: '' });
             setShowAddDoc(false);
           }}
           className="space-y-3"
@@ -907,10 +932,59 @@ export function ProjectDetailsView() {
             <input placeholder="Reference #" value={docForm.reference} onChange={(e) => setDocForm({ ...docForm, reference: e.target.value })} className="h-10 px-3 text-sm border border-slate-300 rounded-lg font-mono" />
           </div>
           <input placeholder="File name (e.g., drawing_rev_c.pdf)" value={docForm.fileName} onChange={(e) => setDocForm({ ...docForm, fileName: e.target.value })} className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg" />
+          <input
+            type="url"
+            maxLength={500}
+            placeholder="Document URL (optional https://...)"
+            value={docForm.fileUrl}
+            onChange={(e) => setDocForm({ ...docForm, fileUrl: e.target.value })}
+            className="w-full h-10 px-3 text-sm border border-slate-300 rounded-lg"
+          />
+          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                <Upload className="w-3.5 h-3.5" />
+                Attach File (Firebase Storage)
+              </label>
+              {uploadingDocFile && <span className="text-[11px] font-medium text-amber-800">Uploading...</span>}
+            </div>
+            <input
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.dwg"
+              disabled={uploadingDocFile}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                if (authProvider !== 'firebase' || !isOnline) {
+                  setDocForm((prev) => ({ ...prev, fileName: prev.fileName || file.name }));
+                  notify('info', 'Cloud Storage upload requires an online Firebase session. Enter an https:// URL if hosted elsewhere.');
+                  return;
+                }
+                setUploadingDocFile(true);
+                try {
+                  const path = `tenants/${sanitizeStorageSegment(activeTenant.id)}/documents/${sanitizeStorageSegment(project.id)}/${Date.now()}-${sanitizeStorageSegment(file.name)}`;
+                  const url = await uploadFileToStorage(path, file);
+                  setDocForm((prev) => ({
+                    ...prev,
+                    fileName: file.name,
+                    fileUrl: url,
+                  }));
+                  notify('success', `Uploaded ${file.name} to Storage.`);
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : 'File upload failed';
+                  notify('error', `Upload failed (${msg}). You can paste an https:// document link manually.`);
+                } finally {
+                  setUploadingDocFile(false);
+                  e.target.value = '';
+                }
+              }}
+              className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-700 hover:file:bg-slate-100 cursor-pointer"
+            />
+          </div>
           <textarea rows={2} placeholder="Notes" value={docForm.notes} onChange={(e) => setDocForm({ ...docForm, notes: e.target.value })} className="w-full p-2.5 text-sm border border-slate-300 rounded-lg" />
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setShowAddDoc(false)} className="px-4 py-2 text-sm border border-slate-300 rounded-lg cursor-pointer">Cancel</button>
-            <button type="submit" className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg cursor-pointer">Save Document</button>
+            <button type="submit" disabled={uploadingDocFile} className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg cursor-pointer disabled:opacity-60">Save Document</button>
           </div>
         </form>
       </Modal>

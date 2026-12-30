@@ -56,6 +56,13 @@ const ORG_ROLES = [
   'Site Engineer',
   'Consultant',
   'Finance',
+  'Quantity Surveyor',
+  'HSE Officer',
+  'Subcontractor',
+  'External Auditor',
+  'QA/QC Inspector',
+  'Document Controller',
+  'Procurement Officer',
 ];
 
 const PLATFORM_ROLES = [
@@ -65,6 +72,7 @@ const PLATFORM_ROLES = [
   'Platform Support',
   'Platform Billing',
   'Platform Auditor',
+  'Sales / Demo Manager',
 ];
 
 const ACCOUNT_STATUSES = ['Active', 'Suspended', 'Pending'];
@@ -78,12 +86,14 @@ const ROLE_PERMISSIONS = {
     'evidence.view', 'evidence.verify', 'risks.view', 'risks.manage',
     'inspections.view', 'inspections.conduct', 'instructions.view',
     'instructions.issue', 'finance.view', 'finance.manage',
+    'tenders.view', 'tenders.manage', 'tenders.evaluate.technical',
+    'tenders.evaluate.financial', 'tenders.award',
     'reports.view', 'reports.export', 'users.manage', 'settings.manage', 'demo.seed',
   ],
   Executive: [
     'dashboard.view', 'projects.view', 'map.view', 'evidence.view',
     'risks.view', 'inspections.view', 'instructions.view',
-    'finance.view', 'reports.view', 'reports.export',
+    'finance.view', 'tenders.view', 'tenders.award', 'reports.view', 'reports.export',
   ],
   'Project Manager': [
     'dashboard.view', 'projects.view', 'projects.manage', 'map.view',
@@ -91,6 +101,7 @@ const ROLE_PERMISSIONS = {
     'evidence.view', 'evidence.verify', 'risks.view', 'risks.manage',
     'inspections.view', 'inspections.conduct', 'instructions.view',
     'instructions.issue', 'finance.view', 'finance.manage',
+    'tenders.view', 'tenders.manage', 'tenders.evaluate.technical',
     'reports.view', 'reports.export', 'demo.seed',
   ],
   'Site Engineer': [
@@ -103,12 +114,53 @@ const ROLE_PERMISSIONS = {
     'reviewQueue.view', 'reviewQueue.act', 'evidence.view', 'evidence.verify',
     'risks.view', 'risks.manage', 'inspections.view', 'inspections.conduct',
     'instructions.view', 'instructions.issue', 'finance.view',
+    'tenders.view', 'tenders.evaluate.technical',
     'reports.view', 'reports.export',
   ],
   Finance: [
     'dashboard.view', 'projects.view', 'map.view', 'evidence.view',
     'risks.view', 'finance.view', 'finance.manage',
+    'tenders.view', 'tenders.evaluate.financial',
     'reports.view', 'reports.export',
+  ],
+  'Quantity Surveyor': [
+    'dashboard.view', 'projects.view', 'map.view', 'evidence.view',
+    'risks.view', 'inspections.view', 'instructions.view', 'finance.view',
+    'finance.manage', 'tenders.view', 'tenders.evaluate.financial',
+    'reports.view', 'reports.export',
+  ],
+  'HSE Officer': [
+    'dashboard.view', 'projects.view', 'map.view', 'fieldReport.submit',
+    'evidence.view', 'risks.view', 'risks.manage',
+    'inspections.view', 'inspections.conduct', 'instructions.view',
+    'tenders.view', 'tenders.evaluate.technical', 'reports.view',
+  ],
+  Subcontractor: [
+    'projects.view', 'map.view', 'fieldReport.submit',
+    'evidence.view', 'risks.view', 'inspections.view',
+    'instructions.view', 'tenders.view', 'tenders.bid',
+  ],
+  'External Auditor': [
+    'dashboard.view', 'projects.view', 'map.view', 'evidence.view',
+    'risks.view', 'inspections.view', 'instructions.view',
+    'finance.view', 'tenders.view', 'reports.view', 'reports.export',
+  ],
+  'QA/QC Inspector': [
+    'dashboard.view', 'projects.view', 'map.view', 'reviewQueue.view',
+    'reviewQueue.act', 'evidence.view', 'evidence.verify',
+    'risks.view', 'risks.manage', 'inspections.view', 'inspections.conduct',
+    'instructions.view', 'tenders.view', 'tenders.evaluate.technical', 'reports.view',
+  ],
+  'Document Controller': [
+    'dashboard.view', 'projects.view', 'map.view', 'evidence.view',
+    'risks.view', 'inspections.view', 'instructions.view',
+    'tenders.view', 'reports.view', 'reports.export',
+  ],
+  'Procurement Officer': [
+    'dashboard.view', 'projects.view', 'map.view', 'evidence.view',
+    'risks.view', 'instructions.view', 'finance.view',
+    'tenders.view', 'tenders.manage', 'tenders.evaluate.technical',
+    'tenders.evaluate.financial', 'reports.view', 'reports.export',
   ],
 };
 
@@ -116,15 +168,16 @@ const PLATFORM_PERMISSIONS = {
   'Master Admin': [
     'platform.console', 'platform.tenants.create', 'platform.tenants.edit',
     'platform.tenants.delete', 'platform.tenants.switch',
-    'platform.staff.manage', 'platform.billing.manage', 'platform.audit.view',
+    'platform.staff.manage', 'platform.billing.manage', 'platform.audit.view', 'platform.demo.manage',
   ],
   'Platform Operations': [
     'platform.console', 'platform.tenants.create', 'platform.tenants.edit',
-    'platform.tenants.switch', 'platform.audit.view',
+    'platform.tenants.switch', 'platform.audit.view', 'platform.demo.manage',
   ],
-  'Platform Support': ['platform.console', 'platform.tenants.switch'],
+  'Platform Support': ['platform.console', 'platform.tenants.switch', 'platform.demo.manage'],
   'Platform Billing': ['platform.console', 'platform.billing.manage', 'platform.tenants.edit'],
   'Platform Auditor': ['platform.console', 'platform.audit.view', 'platform.tenants.switch'],
+  'Sales / Demo Manager': ['platform.console', 'platform.demo.manage'],
   None: [],
 };
 
@@ -936,6 +989,320 @@ async function handleApiRequest(req, res) {
           await dbQuery(
             `INSERT INTO audit_logs (tenant_id, actor_email, actor_role, action, entity_type, entity_id, details_json)
              VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            params
+          );
+        }
+        return res.json({ ok: true });
+      }
+    }
+
+    // 6b. Tenders & Awards Mirror
+    if (route === 'tenders') {
+      const tenantId = await resolveDataTenant(req, res);
+      if (!tenantId) return undefined;
+
+      if (method === 'GET') {
+        const { rows } = await dbQuery(
+          'SELECT * FROM tenders WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200',
+          [tenantId]
+        );
+        return res.json({ ok: true, data: rows });
+      }
+
+      if (method === 'POST') {
+        const id = asString(body.id, '', 128);
+        const referenceCode = asString(body.referenceCode, '', 64);
+        const title = asString(body.title, '', 200);
+        if (!id || !referenceCode || !title) {
+          return res.status(400).json({ ok: false, error: 'Tender id, referenceCode, and title are required.' });
+        }
+        const params = [
+          id,
+          tenantId,
+          referenceCode,
+          title,
+          asString(body.clientMda, '', 160),
+          asFiniteNumber(body.estimatedValue, 0),
+          asString(body.closingDate, '', 32),
+          asString(body.status, 'Draft', 40),
+          asString(body.visibility, 'Open', 16),
+          body.awardedBidId ? asString(body.awardedBidId, '', 128) : null,
+          body.awardedContractorName ? asString(body.awardedContractorName, '', 160) : null,
+          asNullableNumber(body.awardedValue),
+          JSON.stringify(body),
+        ];
+        if (isPg) {
+          await dbQuery(
+            `INSERT INTO tenders (id, tenant_id, reference_code, title, client_mda, estimated_value, closing_date, status, visibility, awarded_bid_id, awarded_contractor_name, awarded_value, metadata_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+             ON CONFLICT (id) DO UPDATE SET
+               status = EXCLUDED.status,
+               visibility = EXCLUDED.visibility,
+               awarded_bid_id = EXCLUDED.awarded_bid_id,
+               awarded_contractor_name = EXCLUDED.awarded_contractor_name,
+               awarded_value = EXCLUDED.awarded_value,
+               metadata_json = EXCLUDED.metadata_json,
+               updated_at = NOW()
+             WHERE tenders.tenant_id = EXCLUDED.tenant_id`,
+            params
+          );
+        } else {
+          await dbQuery(
+            `INSERT INTO tenders (id, tenant_id, reference_code, title, client_mda, estimated_value, closing_date, status, visibility, awarded_bid_id, awarded_contractor_name, awarded_value, metadata_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               status = IF(tenant_id = VALUES(tenant_id), VALUES(status), status),
+               visibility = IF(tenant_id = VALUES(tenant_id), VALUES(visibility), visibility),
+               awarded_bid_id = IF(tenant_id = VALUES(tenant_id), VALUES(awarded_bid_id), awarded_bid_id),
+               awarded_contractor_name = IF(tenant_id = VALUES(tenant_id), VALUES(awarded_contractor_name), awarded_contractor_name),
+               awarded_value = IF(tenant_id = VALUES(tenant_id), VALUES(awarded_value), awarded_value),
+               metadata_json = IF(tenant_id = VALUES(tenant_id), VALUES(metadata_json), metadata_json)`,
+            params
+          );
+        }
+        return res.json({ ok: true });
+      }
+    }
+
+    // 6c. Contractor Compliance Vault Mirror
+    if (route === 'compliance-docs') {
+      const tenantId = await resolveDataTenant(req, res);
+      if (!tenantId) return undefined;
+
+      if (method === 'GET') {
+        const { rows } = await dbQuery(
+          'SELECT * FROM compliance_docs WHERE tenant_id = ? ORDER BY updated_at DESC LIMIT 200',
+          [tenantId]
+        );
+        return res.json({ ok: true, data: rows });
+      }
+
+      if (method === 'POST') {
+        const id = asString(body.id, '', 128);
+        const contractorUid = asString(body.contractorUid, '', 128);
+        const contractorName = asString(body.contractorName, '', 160);
+        const docType = asString(body.docType, 'Other', 32);
+        const referenceNo = asString(body.referenceNo, '', 80);
+        const expiryDate = asString(body.expiryDate, '', 40);
+        const status = asString(body.status, 'Valid', 24);
+        if (!id || !contractorUid || !contractorName || !referenceNo || !expiryDate) {
+          return res.status(400).json({ ok: false, error: 'Invalid compliance document payload.' });
+        }
+        const params = [
+          id,
+          tenantId,
+          contractorUid,
+          contractorName,
+          docType,
+          referenceNo,
+          expiryDate,
+          body.fileUrl ? asString(body.fileUrl, '', 500) : null,
+          status,
+        ];
+        if (isPg) {
+          await dbQuery(
+            `INSERT INTO compliance_docs (id, tenant_id, contractor_uid, contractor_name, doc_type, reference_no, expiry_date, file_url, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET
+               doc_type = EXCLUDED.doc_type,
+               reference_no = EXCLUDED.reference_no,
+               expiry_date = EXCLUDED.expiry_date,
+               file_url = EXCLUDED.file_url,
+               status = EXCLUDED.status,
+               updated_at = NOW()
+             WHERE compliance_docs.tenant_id = EXCLUDED.tenant_id`,
+            params
+          );
+        } else {
+          await dbQuery(
+            `INSERT INTO compliance_docs (id, tenant_id, contractor_uid, contractor_name, doc_type, reference_no, expiry_date, file_url, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               doc_type = IF(tenant_id = VALUES(tenant_id), VALUES(doc_type), doc_type),
+               reference_no = IF(tenant_id = VALUES(tenant_id), VALUES(reference_no), reference_no),
+               expiry_date = IF(tenant_id = VALUES(tenant_id), VALUES(expiry_date), expiry_date),
+               file_url = IF(tenant_id = VALUES(tenant_id), VALUES(file_url), file_url),
+               status = IF(tenant_id = VALUES(tenant_id), VALUES(status), status)`,
+            params
+          );
+        }
+        return res.json({ ok: true });
+      }
+    }
+
+    // 6d. Site Visitors Mirror
+    if (route === 'site-visitors') {
+      const tenantId = await resolveDataTenant(req, res);
+      if (!tenantId) return undefined;
+
+      if (method === 'GET') {
+        const { rows } = await dbQuery(
+          'SELECT * FROM site_visitors WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200',
+          [tenantId]
+        );
+        return res.json({ ok: true, data: rows });
+      }
+
+      if (method === 'POST') {
+        const id = asString(body.id, '', 128);
+        const projectId = asString(body.projectId, '', 128);
+        const siteId = asString(body.siteId, '', 128);
+        const visitorName = asString(body.visitorName, '', 160);
+        const organization = asString(body.organization, '', 160);
+        const checkInDate = asString(body.checkInDate, '', 40);
+        if (!id || !projectId || !siteId || !visitorName || !organization || !checkInDate) {
+          return res.status(400).json({ ok: false, error: 'Invalid site visitor payload.' });
+        }
+        const params = [
+          id,
+          tenantId,
+          projectId,
+          siteId,
+          visitorName,
+          organization,
+          asString(body.purpose, '', 500),
+          asString(body.badgeNo, '', 64),
+          asString(body.approvedBy, '', 160),
+          checkInDate,
+          body.checkOutDate ? asString(body.checkOutDate, '', 40) : null,
+        ];
+        if (isPg) {
+          await dbQuery(
+            `INSERT INTO site_visitors (id, tenant_id, project_id, site_id, visitor_name, organization, purpose, badge_no, approved_by, check_in_date, check_out_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET
+               check_out_date = EXCLUDED.check_out_date,
+               purpose = EXCLUDED.purpose
+             WHERE site_visitors.tenant_id = EXCLUDED.tenant_id`,
+            params
+          );
+        } else {
+          await dbQuery(
+            `INSERT INTO site_visitors (id, tenant_id, project_id, site_id, visitor_name, organization, purpose, badge_no, approved_by, check_in_date, check_out_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               check_out_date = IF(tenant_id = VALUES(tenant_id), VALUES(check_out_date), check_out_date),
+               purpose = IF(tenant_id = VALUES(tenant_id), VALUES(purpose), purpose)`,
+            params
+          );
+        }
+        return res.json({ ok: true });
+      }
+    }
+
+    // 6e. Safety Incidents Mirror
+    if (route === 'safety-incidents') {
+      const tenantId = await resolveDataTenant(req, res);
+      if (!tenantId) return undefined;
+
+      if (method === 'GET') {
+        const { rows } = await dbQuery(
+          'SELECT * FROM safety_incidents WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200',
+          [tenantId]
+        );
+        return res.json({ ok: true, data: rows });
+      }
+
+      if (method === 'POST') {
+        const id = asString(body.id, '', 128);
+        const projectId = asString(body.projectId, '', 128);
+        const siteId = asString(body.siteId, '', 128);
+        const incidentDate = asString(body.incidentDate, '', 40);
+        const severity = asString(body.severity, 'Low', 16);
+        const description = asString(body.description, '', 1000);
+        const reportedBy = asString(body.reportedBy, '', 160);
+        const correctiveAction = asString(body.correctiveAction, '', 1000);
+        const status = asString(body.status, 'Open', 24);
+        if (!id || !projectId || !siteId || !incidentDate || !description || !reportedBy) {
+          return res.status(400).json({ ok: false, error: 'Invalid safety incident payload.' });
+        }
+        const params = [id, tenantId, projectId, siteId, incidentDate, severity, description, reportedBy, correctiveAction, status];
+        if (isPg) {
+          await dbQuery(
+            `INSERT INTO safety_incidents (id, tenant_id, project_id, site_id, incident_date, severity, description, reported_by, corrective_action, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET
+               severity = EXCLUDED.severity,
+               corrective_action = EXCLUDED.corrective_action,
+               status = EXCLUDED.status
+             WHERE safety_incidents.tenant_id = EXCLUDED.tenant_id`,
+            params
+          );
+        } else {
+          await dbQuery(
+            `INSERT INTO safety_incidents (id, tenant_id, project_id, site_id, incident_date, severity, description, reported_by, corrective_action, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               severity = IF(tenant_id = VALUES(tenant_id), VALUES(severity), severity),
+               corrective_action = IF(tenant_id = VALUES(tenant_id), VALUES(corrective_action), corrective_action),
+               status = IF(tenant_id = VALUES(tenant_id), VALUES(status), status)`,
+            params
+          );
+        }
+        return res.json({ ok: true });
+      }
+    }
+
+    // 6f. Milestone Claims Mirror
+    if (route === 'milestone-claims') {
+      const tenantId = await resolveDataTenant(req, res);
+      if (!tenantId) return undefined;
+
+      if (method === 'GET') {
+        const { rows } = await dbQuery(
+          'SELECT * FROM milestone_claims WHERE tenant_id = ? ORDER BY updated_at DESC LIMIT 200',
+          [tenantId]
+        );
+        return res.json({ ok: true, data: rows });
+      }
+
+      if (method === 'POST') {
+        const id = asString(body.id, '', 128);
+        const projectId = asString(body.projectId, '', 128);
+        const claimantUid = asString(body.claimantUid, '', 128);
+        const claimantName = asString(body.claimantName, '', 160);
+        const claimAmount = asFiniteNumber(body.claimAmount, 0);
+        const description = asString(body.description, '', 1000);
+        const status = asString(body.status, 'Submitted', 32);
+        const submittedAt = asString(body.submittedAt, '', 40);
+        if (!id || !projectId || !claimantUid || !claimantName || claimAmount <= 0 || !submittedAt) {
+          return res.status(400).json({ ok: false, error: 'Invalid milestone claim payload.' });
+        }
+        const params = [
+          id,
+          tenantId,
+          projectId,
+          body.tenderId ? asString(body.tenderId, '', 128) : null,
+          claimantUid,
+          claimantName,
+          claimAmount,
+          description,
+          status,
+          body.linkedPaymentCertificateId ? asString(body.linkedPaymentCertificateId, '', 128) : null,
+          submittedAt,
+        ];
+        if (isPg) {
+          await dbQuery(
+            `INSERT INTO milestone_claims (id, tenant_id, project_id, tender_id, claimant_uid, claimant_name, claim_amount, description, status, linked_payment_certificate_id, submitted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET
+               claim_amount = EXCLUDED.claim_amount,
+               description = EXCLUDED.description,
+               status = EXCLUDED.status,
+               linked_payment_certificate_id = EXCLUDED.linked_payment_certificate_id,
+               updated_at = NOW()
+             WHERE milestone_claims.tenant_id = EXCLUDED.tenant_id`,
+            params
+          );
+        } else {
+          await dbQuery(
+            `INSERT INTO milestone_claims (id, tenant_id, project_id, tender_id, claimant_uid, claimant_name, claim_amount, description, status, linked_payment_certificate_id, submitted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               claim_amount = IF(tenant_id = VALUES(tenant_id), VALUES(claim_amount), claim_amount),
+               description = IF(tenant_id = VALUES(tenant_id), VALUES(description), description),
+               status = IF(tenant_id = VALUES(tenant_id), VALUES(status), status),
+               linked_payment_certificate_id = IF(tenant_id = VALUES(tenant_id), VALUES(linked_payment_certificate_id), linked_payment_certificate_id)`,
             params
           );
         }

@@ -41,6 +41,13 @@ export function SiteVisitorsAndIncidentsView() {
     activeRole !== 'Executive' &&
     activeRole !== 'External Auditor' &&
     activeRole !== 'Document Controller';
+  const canResolveIncident = [
+    'Administrator',
+    'Project Manager',
+    'Consultant',
+    'QA/QC Inspector',
+    'HSE Officer',
+  ].includes(activeRole);
   const canDelete = activeRole === 'Administrator' || activeRole === 'Project Manager';
 
   useEffect(() => {
@@ -491,7 +498,7 @@ export function SiteVisitorsAndIncidentsView() {
                           Investigate
                         </button>
                       )}
-                      {canLog && inc.status !== 'Resolved' && (
+                      {canResolveIncident && inc.status !== 'Resolved' && (
                         <button
                           type="button"
                           onClick={() => void updateSafetyIncident(inc.id, { status: 'Resolved' })}

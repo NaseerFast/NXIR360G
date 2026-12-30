@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import { FileCheck, Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
-import type { MilestoneClaim } from '../types';
+import type { ComplianceDocument, MilestoneClaim } from '../types';
 import { formatNaira, exportToCsv } from '../utils/calculations';
 import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
 
 export function MilestoneClaimsView() {
   const {
     milestoneClaims,
+    complianceDocs,
+    payments,
     projects,
     tenders,
     profile,
@@ -18,11 +20,14 @@ export function MilestoneClaimsView() {
     createMilestoneClaim,
     updateMilestoneClaim,
     deleteMilestoneClaim,
+    createPayment,
+    updatePayment,
   } = useApp();
   const { activeTenant } = useTenant();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [autoPostIpc, setAutoPostIpc] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<MilestoneClaim | null>(null);
 
@@ -52,6 +57,23 @@ export function MilestoneClaimsView() {
   const isAdmin = activeRole === 'Administrator';
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const paymentMap = new Map(payments.map((p) => [p.id, p]));
+
+  const getContractorCompliance = (claim: MilestoneClaim): 'Verified' | 'Expiring Soon' | 'Expired' | 'No Certs' => {
+    const claimantLower = claim.claimantName.trim().toLowerCase();
+    const matched: ComplianceDocument[] = complianceDocs.filter(
+      (doc) =>
+        (claim.claimantUid &&
+          claim.claimantUid !== 'vendor-external' &&
+          claim.claimantUid !== 'unknown' &&
+          doc.contractorUid === claim.claimantUid) ||
+        doc.contractorName.trim().toLowerCase() === claimantLower
+    );
+    if (matched.length === 0) return 'No Certs';
+    if (matched.some((d) => d.status === 'Expired')) return 'Expired';
+    if (matched.some((d) => d.status === 'Expiring Soon')) return 'Expiring Soon';
+    return 'Verified';
+  };
 
   const filteredClaims = milestoneClaims.filter((c) => {
     if (isSubcontractor && c.claimantUid !== profile?.uid) return false;
@@ -120,6 +142,51 @@ export function MilestoneClaimsView() {
   };
 
   const handleStatusUpdate = async (claim: MilestoneClaim, status: MilestoneClaim['status']) => {
+    if (status === 'Approved') {
+      let linkedPaymentCertificateId = claim.linkedPaymentCertificateId;
+      if (autoPostIpc && !linkedPaymentCertificateId) {
+        const certNum = `IPC-CLM-${claim.id.slice(-6).toUpperCase()}`;
+        linkedPaymentCertificateId = await createPayment({
+          projectId: claim.projectId,
+          certificateNumber: certNum,
+          submissionDate: claim.submittedAt.slice(0, 10) || new Date().toISOString().slice(0, 10),
+          amount: claim.claimAmount,
+          approvalStatus: 'Approved',
+          paymentStatus: 'Unpaid',
+        });
+      }
+      await updateMilestoneClaim(claim.id, {
+        status: 'Approved',
+        ...(linkedPaymentCertificateId ? { linkedPaymentCertificateId } : {}),
+      });
+      return;
+    }
+
+    if (status === 'Paid') {
+      let linkedPaymentCertificateId = claim.linkedPaymentCertificateId;
+      if (linkedPaymentCertificateId) {
+        await updatePayment(linkedPaymentCertificateId, {
+          approvalStatus: 'Approved',
+          paymentStatus: 'Paid',
+        });
+      } else if (autoPostIpc) {
+        const certNum = `IPC-CLM-${claim.id.slice(-6).toUpperCase()}`;
+        linkedPaymentCertificateId = await createPayment({
+          projectId: claim.projectId,
+          certificateNumber: certNum,
+          submissionDate: claim.submittedAt.slice(0, 10) || new Date().toISOString().slice(0, 10),
+          amount: claim.claimAmount,
+          approvalStatus: 'Approved',
+          paymentStatus: 'Paid',
+        });
+      }
+      await updateMilestoneClaim(claim.id, {
+        status: 'Paid',
+        ...(linkedPaymentCertificateId ? { linkedPaymentCertificateId } : {}),
+      });
+      return;
+    }
+
     await updateMilestoneClaim(claim.id, { status });
   };
 
@@ -186,18 +253,31 @@ export function MilestoneClaimsView() {
             className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-slate-500"
           />
         </div>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="h-9 px-3 text-xs font-medium bg-white border border-slate-300 rounded-lg cursor-pointer"
-        >
-          <option value="ALL">All Claim Statuses</option>
-          <option value="Submitted">Submitted</option>
-          <option value="Under Valuation">Under Valuation</option>
-          <option value="Approved">Approved</option>
-          <option value="Paid">Paid</option>
-          <option value="Rejected">Rejected</option>
-        </select>
+        <div className="flex flex-wrap items-center gap-3">
+          {canApprove && (
+            <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoPostIpc}
+                onChange={(e) => setAutoPostIpc(e.target.checked)}
+                className="accent-slate-900 cursor-pointer"
+              />
+              <span>Auto-post Payment Certificate (IPC) on Approval</span>
+            </label>
+          )}
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="h-9 px-3 text-xs font-medium bg-white border border-slate-300 rounded-lg cursor-pointer"
+          >
+            <option value="ALL">All Claim Statuses</option>
+            <option value="Submitted">Submitted</option>
+            <option value="Under Valuation">Under Valuation</option>
+            <option value="Approved">Approved</option>
+            <option value="Paid">Paid</option>
+            <option value="Rejected">Rejected</option>
+          </select>
+        </div>
       </div>
 
       {filteredClaims.length === 0 ? (
@@ -212,6 +292,18 @@ export function MilestoneClaimsView() {
           <div className="divide-y divide-slate-200">
             {filteredClaims.map((claim) => {
               const proj = projectMap.get(claim.projectId);
+              const linkedIpc = claim.linkedPaymentCertificateId
+                ? paymentMap.get(claim.linkedPaymentCertificateId)
+                : undefined;
+              const complianceState = getContractorCompliance(claim);
+              const complianceTone =
+                complianceState === 'Verified'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : complianceState === 'Expiring Soon'
+                  ? 'bg-amber-50 border-amber-200 text-amber-800'
+                  : complianceState === 'Expired'
+                  ? 'bg-red-50 border-red-200 text-red-800'
+                  : 'bg-slate-100 border-slate-200 text-slate-600';
               const canDeleteThis =
                 isAdmin || (claim.claimantUid === profile?.uid && claim.status === 'Draft');
               return (
@@ -232,6 +324,18 @@ export function MilestoneClaimsView() {
                         {proj && (
                           <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
                             {proj.code}
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded border ${complianceTone}`}
+                          title="Contractor statutory compliance vault status"
+                        >
+                          <FileCheck className="w-3 h-3" />
+                          Compliance: {complianceState}
+                        </span>
+                        {claim.linkedPaymentCertificateId && (
+                          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800">
+                            IPC: {linkedIpc?.certificateNumber || `IPC-CLM-${claim.id.slice(-6).toUpperCase()}`}
                           </span>
                         )}
                       </div>

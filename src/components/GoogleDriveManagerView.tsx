@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,7 +16,7 @@ import {
 import { GoogleAuthProvider, signInWithPopup, getAuth } from 'firebase/auth';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
-import { EmptyState, KpiCard, Modal, PageHeader, StatusTag } from './ui/Primitives';
+import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader, StatusTag } from './ui/Primitives';
 
 interface DriveFileItem {
   id: string;
@@ -34,11 +34,16 @@ const DRIVE_SCOPES = [
 ];
 
 export function GoogleDriveManagerView() {
-  const { profile, notify } = useApp();
+  const {
+    profile,
+    notify,
+    workspaceAccessToken,
+    workspaceUserEmail,
+    setWorkspaceSession,
+    clearWorkspaceSession,
+  } = useApp();
   const { terms } = useTenant();
 
-  const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [googleUserEmail, setGoogleUserEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [files, setFiles] = useState<DriveFileItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -48,7 +53,12 @@ export function GoogleDriveManagerView() {
   const [newFileModalOpen, setNewFileModalOpen] = useState(false);
   const [fileName, setFileName] = useState('');
   const [fileContent, setFileContent] = useState('');
+  const [selectedLocalFile, setSelectedLocalFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<DriveFileItem | null>(null);
+
+  const accessToken = workspaceAccessToken;
+  const googleUserEmail = workspaceUserEmail;
 
   const handleGoogleWorkspaceSignIn = async () => {
     setLoading(true);
@@ -64,8 +74,7 @@ export function GoogleDriveManagerView() {
       if (!credential?.accessToken) {
         throw new Error('Failed to retrieve Google OAuth access token.');
       }
-      setAccessToken(credential.accessToken);
-      setGoogleUserEmail(result.user.email || profile?.email || 'User');
+      setWorkspaceSession(credential.accessToken, result.user.email || profile?.email || 'User');
       notify('success', 'Connected to Google Drive successfully.');
       await fetchDriveFiles(credential.accessToken);
     } catch (err: any) {
@@ -89,7 +98,7 @@ export function GoogleDriveManagerView() {
       });
       if (!res.ok) {
         if (res.status === 401) {
-          setAccessToken(null);
+          clearWorkspaceSession();
           throw new Error('Session expired. Please reconnect your Google account.');
         }
         throw new Error(`Failed to list Google Drive files (${res.status})`);
@@ -103,24 +112,40 @@ export function GoogleDriveManagerView() {
     }
   };
 
-  const handleCreateTextFile = async (e: React.FormEvent) => {
+  useEffect(() => {
+    if (workspaceAccessToken && files.length === 0) {
+      void fetchDriveFiles(workspaceAccessToken);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceAccessToken]);
+
+  const handleCreateOrUploadFile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!accessToken) return;
-    if (!fileName.trim()) {
-      notify('error', 'Please enter a file name.');
+    if (!selectedLocalFile && !fileName.trim()) {
+      notify('error', 'Select a local file or enter a document name.');
       return;
     }
 
     setUploading(true);
     try {
-      const metadata = {
-        name: fileName.endsWith('.txt') ? fileName.trim() : `${fileName.trim()}.txt`,
-        mimeType: 'text/plain',
-      };
-
       const form = new FormData();
-      form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-      form.append('file', new Blob([fileContent.trim() || 'NG3GRIDX Project Document'], { type: 'text/plain' }));
+      if (selectedLocalFile) {
+        const finalName = fileName.trim() || selectedLocalFile.name;
+        const metadata = {
+          name: finalName,
+          mimeType: selectedLocalFile.type || 'application/octet-stream',
+        };
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        form.append('file', selectedLocalFile);
+      } else {
+        const metadata = {
+          name: fileName.endsWith('.txt') ? fileName.trim() : `${fileName.trim()}.txt`,
+          mimeType: 'text/plain',
+        };
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        form.append('file', new Blob([fileContent.trim() || 'NG3GRIDX Project Document'], { type: 'text/plain' }));
+      }
 
       const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
         method: 'POST',
@@ -130,34 +155,32 @@ export function GoogleDriveManagerView() {
 
       if (!res.ok) throw new Error(`Failed to upload file to Google Drive (${res.status})`);
 
-      notify('success', 'Document created and uploaded to Google Drive.');
+      notify('success', selectedLocalFile ? 'File uploaded to Google Drive.' : 'Document created in Google Drive.');
       setNewFileModalOpen(false);
       setFileName('');
       setFileContent('');
+      setSelectedLocalFile(null);
       await fetchDriveFiles(accessToken);
     } catch (err: any) {
-      notify('error', err.message || 'Failed to create file.');
+      notify('error', err.message || 'Failed to upload file.');
     } finally {
       setUploading(false);
     }
   };
 
   // MANDATORY USER CONFIRMATION before deleting a file from Google Drive
-  const handleDeleteFile = async (file: DriveFileItem) => {
-    if (!accessToken) return;
-    const confirmed = window.confirm(
-      `Are you sure you want to delete "${file.name}" from Google Drive? This action cannot be undone.`
-    );
-    if (!confirmed) return;
-
+  const executeDeleteFile = async () => {
+    if (!accessToken || !deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
     setLoading(true);
     try {
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}`, {
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${target.id}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!res.ok) throw new Error('Failed to delete file from Google Drive.');
-      notify('success', `Deleted "${file.name}" from Drive.`);
+      notify('success', `Deleted "${target.name}" from Drive.`);
       await fetchDriveFiles(accessToken);
     } catch (err: any) {
       notify('error', err.message || 'Could not delete file.');
@@ -314,7 +337,7 @@ export function GoogleDriveManagerView() {
                   )}
                   <button
                     type="button"
-                    onClick={() => void handleDeleteFile(f)}
+                    onClick={() => setDeleteTarget(f)}
                     className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg cursor-pointer"
                     title="Delete file"
                   >
@@ -327,14 +350,39 @@ export function GoogleDriveManagerView() {
         </div>
       )}
 
-      {/* New Document Modal */}
+      {/* New / Upload Document Modal */}
       <Modal
         open={newFileModalOpen}
-        title="Create New Project Document in Google Drive"
+        title="Upload or Create Document in Google Drive"
         subtitle={`Uploading to ${googleUserEmail || profile?.email}`}
-        onClose={() => setNewFileModalOpen(false)}
+        onClose={() => {
+          setNewFileModalOpen(false);
+          setSelectedLocalFile(null);
+        }}
       >
-        <form onSubmit={handleCreateTextFile} className="space-y-4">
+        <form onSubmit={handleCreateOrUploadFile} className="space-y-4">
+          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-700">
+              Upload Local File (PDF, Drawing, Image, Doc — Optional)
+            </label>
+            <input
+              type="file"
+              onChange={(e) => {
+                const picked = e.target.files?.[0] || null;
+                setSelectedLocalFile(picked);
+                if (picked && !fileName.trim()) {
+                  setFileName(picked.name);
+                }
+              }}
+              className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-700 hover:file:bg-slate-100 cursor-pointer"
+            />
+            {selectedLocalFile && (
+              <div className="text-[11px] text-emerald-800 font-medium">
+                Ready to upload: {selectedLocalFile.name} ({Math.max(1, Math.round(selectedLocalFile.size / 1024))} KB)
+              </div>
+            )}
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Document Name *</label>
             <input
@@ -347,22 +395,27 @@ export function GoogleDriveManagerView() {
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Document Content *</label>
-            <textarea
-              required
-              rows={6}
-              value={fileContent}
-              onChange={(e) => setFileContent(e.target.value)}
-              placeholder="Enter survey notes, scope requirements, or meeting minutes..."
-              className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-lg font-mono"
-            />
-          </div>
+          {!selectedLocalFile && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Document Content *</label>
+              <textarea
+                required={!selectedLocalFile}
+                rows={6}
+                value={fileContent}
+                onChange={(e) => setFileContent(e.target.value)}
+                placeholder="Enter survey notes, scope requirements, or meeting minutes..."
+                className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
             <button
               type="button"
-              onClick={() => setNewFileModalOpen(false)}
+              onClick={() => {
+                setNewFileModalOpen(false);
+                setSelectedLocalFile(null);
+              }}
               className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer"
             >
               Cancel
@@ -373,11 +426,21 @@ export function GoogleDriveManagerView() {
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              {uploading ? 'Uploading to Drive...' : 'Save & Upload to Drive'}
+              {uploading ? 'Uploading to Drive...' : selectedLocalFile ? 'Upload File to Drive' : 'Save & Upload to Drive'}
             </button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete File from Google Drive"
+        message={`Are you sure you want to permanently delete "${deleteTarget?.name}" from Google Drive?`}
+        confirmLabel="Delete File"
+        destructive
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void executeDeleteFile()}
+      />
     </div>
   );
 }

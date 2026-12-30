@@ -617,7 +617,19 @@ export function ReportsView() {
 }
 
 export function UsersAdminView() {
-  const { usersAdminList, teamDirectory, projects, canAdmin, authProvider, updateUserAdmin, profile } = useApp();
+  const {
+    usersAdminList,
+    teamDirectory,
+    projects,
+    canAdmin,
+    authProvider,
+    updateUserAdmin,
+    profile,
+    tenantQuota,
+    isPlatformUser,
+    canAccess,
+    navigate,
+  } = useApp();
   const [adminTab, setAdminTab] = useState<'users' | 'demo-access'>('users');
   const [pendingDemoRequests, setPendingDemoRequests] = useState(0);
   const [assigningUid, setAssigningUid] = useState<string | null>(null);
@@ -633,6 +645,7 @@ export function UsersAdminView() {
 
   const rows = canAdmin && usersAdminList.length > 0 ? usersAdminList : teamDirectory.map((t) => ({ ...t, email: 'Protected' }));
   const assigningUser = rows.find((u) => u.uid === assigningUid);
+  const seatLimitReached = !isPlatformUser && tenantQuota.atUserLimit;
 
   const toggleProject = (pid: string) => {
     setSelectedProjIds((prev) =>
@@ -646,10 +659,41 @@ export function UsersAdminView() {
         title="User & Role Administration"
         subtitle={
           canAdmin
-            ? 'Manage authenticated user roles, account statuses, project assignments, and 60-minute demo access.'
-            : 'Directory view. Administrator privileges are required to modify roles or access levels.'
+            ? `Active seat quota: ${tenantQuota.usedUsers}/${tenantQuota.maxUsers} seats · Manage roles, account statuses, project assignments, and demo access.`
+            : `Active seat quota: ${tenantQuota.usedUsers}/${tenantQuota.maxUsers} seats · Directory view.`
+        }
+        actions={
+          canAdmin && canAccess('billing') ? (
+            <button
+              type="button"
+              onClick={() => navigate('billing')}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              Manage Seats &amp; Plan
+            </button>
+          ) : undefined
         }
       />
+
+      {canAdmin && seatLimitReached && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+          <div>
+            <span className="font-semibold">
+              Active seat limit reached ({tenantQuota.usedUsers}/{tenantQuota.maxUsers}):
+            </span>{' '}
+            <span>Upgrade your subscription tier to activate additional team members.</span>
+          </div>
+          {canAccess('billing') && (
+            <button
+              type="button"
+              onClick={() => navigate('billing')}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              Upgrade Plan
+            </button>
+          )}
+        </div>
+      )}
 
       {canAdmin && (
         <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit">
