@@ -83,21 +83,35 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /^https:\/\/tiles\.openfreemap\.org\/(styles|fonts|sprites)\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'map-styles-v2',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
               urlPattern: /^https:\/\/(server\.arcgisonline\.com|tiles\.openfreemap\.org)\/.*/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'map-tiles-cache',
+                cacheName: 'map-tiles-v2',
                 expiration: {
-                  maxEntries: 400,
+                  maxEntries: 500,
                   maxAgeSeconds: 60 * 60 * 24 * 14,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
                 plugins: [
                   {
                     handlerDidError: async () =>
-                      new Response(null, { status: 204, statusText: 'Tile Unavailable' }),
+                      new Response(null, { status: 503, statusText: 'Tile Unavailable' }),
                   },
                 ],
               },

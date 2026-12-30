@@ -389,7 +389,7 @@ export function GisMapView() {
   const [mapRuntimeError, setMapRuntimeError] = useState<string | null>(null);
 
   const mapStyle = useMemo(() => resolveMapStyle(basemap, pmtilesUrl), [basemap, pmtilesUrl]);
-  const isLightMap = basemap === 'vector' || (basemap === 'pmtiles' && Boolean(pmtilesUrl));
+  const isLightMap = basemap === 'vector' || basemap === 'pmtiles';
 
   // Filter projects by region first
   const regions = useMemo(
