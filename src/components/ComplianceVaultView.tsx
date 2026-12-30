@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { ExternalLink, FileCheck, Plus, RefreshCw, Search } from 'lucide-react';
+import { ExternalLink, FileCheck, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import type { ComplianceDocument } from '../types';
 import { exportToCsv } from '../utils/calculations';
-import { EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
+import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
 
 function computeComplianceStatus(expiryDate: string): ComplianceDocument['status'] {
   if (!expiryDate) return 'Valid';
@@ -26,6 +26,7 @@ export function ComplianceVaultView() {
     notify,
     createComplianceDoc,
     updateComplianceDoc,
+    deleteComplianceDoc,
   } = useApp();
   const { activeTenant } = useTenant();
 
@@ -43,10 +44,13 @@ export function ComplianceVaultView() {
     activeRole === 'Procurement Officer' ||
     activeRole === 'Quantity Surveyor';
 
+  const canDelete = activeRole === 'Administrator' || activeRole === 'Project Manager';
+
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ComplianceDocument | null>(null);
 
   const [contractorName, setContractorName] = useState(() =>
     activeRole === 'Subcontractor' ? profile?.organisation || profile?.name || '' : ''
@@ -217,7 +221,7 @@ export function ComplianceVaultView() {
           onAction={canManage ? handleOpenModal : undefined}
         />
       ) : (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="divide-y divide-slate-200">
             {filteredDocs.map((item) => (
               <div
@@ -235,7 +239,7 @@ export function ComplianceVaultView() {
                         {item.docType}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                    <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
                       <span>
                         Ref: <span className="font-mono">{item.referenceNo}</span>
                       </span>
@@ -280,6 +284,17 @@ export function ComplianceVaultView() {
                       Renew +1 Yr
                     </button>
                   )}
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(item)}
+                      className="inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded border border-transparent hover:border-red-200 cursor-pointer"
+                      title="Remove certificate"
+                      aria-label={`Remove ${item.referenceNo}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -301,6 +316,7 @@ export function ComplianceVaultView() {
             <input
               type="text"
               required
+              maxLength={160}
               value={contractorName}
               onChange={(e) => setContractorName(e.target.value)}
               placeholder="e.g., Meridian Civil Engineering Ltd"
@@ -330,6 +346,7 @@ export function ComplianceVaultView() {
               <input
                 type="text"
                 required
+                maxLength={80}
                 value={referenceNo}
                 onChange={(e) => setReferenceNo(e.target.value)}
                 placeholder="FIRS-TCC-2026-XXXX"
@@ -355,6 +372,7 @@ export function ComplianceVaultView() {
               </label>
               <input
                 type="url"
+                maxLength={500}
                 value={fileUrl}
                 onChange={(e) => setFileUrl(e.target.value)}
                 placeholder="https://drive.google.com/..."
@@ -381,6 +399,21 @@ export function ComplianceVaultView() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Remove Compliance Certificate"
+        message={`Delete ${deleteTarget?.docType} certificate ${deleteTarget?.referenceNo} for ${deleteTarget?.contractorName}?`}
+        confirmLabel="Delete Certificate"
+        destructive
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) {
+            void deleteComplianceDoc(deleteTarget.id);
+          }
+          setDeleteTarget(null);
+        }}
+      />
     </div>
   );
 }

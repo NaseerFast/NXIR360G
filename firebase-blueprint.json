@@ -484,15 +484,17 @@
       "description": "Subcontractor statutory compliance certificate record (TCC, Pension, Insurance, NSITF)",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "maxLength": 128 },
         "tenantId": { "type": "string", "maxLength": 64 },
         "contractorName": { "type": "string", "maxLength": 160 },
         "contractorUid": { "type": "string", "maxLength": 128 },
         "docType": { "type": "string", "enum": ["TCC", "Pension", "Insurance", "NSITF", "Other"] },
         "referenceNo": { "type": "string", "maxLength": 80 },
-        "expiryDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 40 },
         "fileUrl": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["Valid", "Expiring Soon", "Expired"] },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDemo": { "type": "boolean" }
       },
       "required": ["contractorName", "contractorUid", "docType", "referenceNo", "expiryDate", "status"]
     },
@@ -501,16 +503,18 @@
       "description": "Digital site visitor check-in/out log entry",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "maxLength": 128 },
         "tenantId": { "type": "string", "maxLength": 64 },
         "projectId": { "type": "string", "maxLength": 128 },
         "siteId": { "type": "string", "maxLength": 128 },
         "visitorName": { "type": "string", "maxLength": 160 },
         "organization": { "type": "string", "maxLength": 160 },
         "purpose": { "type": "string", "maxLength": 500 },
-        "checkInDate": { "type": "string", "maxLength": 32 },
-        "checkOutDate": { "type": "string", "maxLength": 32 },
+        "checkInDate": { "type": "string", "maxLength": 40 },
+        "checkOutDate": { "type": "string", "maxLength": 40 },
         "badgeNo": { "type": "string", "maxLength": 64 },
-        "approvedBy": { "type": "string", "maxLength": 160 }
+        "approvedBy": { "type": "string", "maxLength": 160 },
+        "isDemo": { "type": "boolean" }
       },
       "required": ["projectId", "siteId", "visitorName", "organization", "purpose", "checkInDate", "badgeNo", "approvedBy"]
     },
@@ -519,15 +523,17 @@
       "description": "Occupational health & safety site incident report",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "maxLength": 128 },
         "tenantId": { "type": "string", "maxLength": 64 },
         "projectId": { "type": "string", "maxLength": 128 },
         "siteId": { "type": "string", "maxLength": 128 },
-        "incidentDate": { "type": "string", "maxLength": 32 },
+        "incidentDate": { "type": "string", "maxLength": 40 },
         "severity": { "type": "string", "enum": ["Low", "Medium", "High", "Critical"] },
         "description": { "type": "string", "maxLength": 1000 },
         "reportedBy": { "type": "string", "maxLength": 160 },
         "correctiveAction": { "type": "string", "maxLength": 1000 },
-        "status": { "type": "string", "enum": ["Open", "Investigating", "Resolved"] }
+        "status": { "type": "string", "enum": ["Open", "Investigating", "Resolved"] },
+        "isDemo": { "type": "boolean" }
       },
       "required": ["projectId", "siteId", "incidentDate", "severity", "description", "reportedBy", "correctiveAction", "status"]
     },
@@ -536,6 +542,7 @@
       "description": "Subcontractor interim milestone drawdown claim for QS valuation and disbursement",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "maxLength": 128 },
         "tenantId": { "type": "string", "maxLength": 64 },
         "projectId": { "type": "string", "maxLength": 128 },
         "tenderId": { "type": "string", "maxLength": 128 },
@@ -545,7 +552,8 @@
         "description": { "type": "string", "maxLength": 1000 },
         "status": { "type": "string", "enum": ["Draft", "Submitted", "Under Valuation", "Approved", "Paid", "Rejected"] },
         "submittedAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDemo": { "type": "boolean" }
       },
       "required": ["projectId", "claimantName", "claimantUid", "claimAmount", "description", "status", "submittedAt"]
     }

@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { LogOut, Plus, Search, ShieldAlert, UserCheck } from 'lucide-react';
+import { LogOut, Plus, Search, ShieldAlert, Trash2, UserCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import type { SafetyIncident } from '../types';
-import { EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
+import { useTenant } from '../context/TenantContext';
+import type { SafetyIncident, SiteVisitor } from '../types';
+import { exportToCsv } from '../utils/calculations';
+import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
 
 export function SiteVisitorsAndIncidentsView() {
   const {
     route,
+    selectedProjectId: contextProjectId,
     siteVisitors,
     safetyIncidents,
     projects,
@@ -16,30 +19,42 @@ export function SiteVisitorsAndIncidentsView() {
     notify,
     createSiteVisitor,
     updateSiteVisitor,
+    deleteSiteVisitor,
     createSafetyIncident,
     updateSafetyIncident,
+    deleteSafetyIncident,
   } = useApp();
+  const { activeTenant } = useTenant();
 
   const [activeTab, setActiveTab] = useState<'visitors' | 'incidents'>(
     route === 'incidents' ? 'incidents' : 'visitors'
   );
   const [search, setSearch] = useState('');
+  const [visitorStatusFilter, setVisitorStatusFilter] = useState<'ALL' | 'ONSITE' | 'OUT'>('ALL');
+  const [incidentStatusFilter, setIncidentStatusFilter] = useState<'ALL' | SafetyIncident['status']>('ALL');
   const [visitorModalOpen, setVisitorModalOpen] = useState(false);
   const [incidentModalOpen, setIncidentModalOpen] = useState(false);
+  const [deleteVisitorTarget, setDeleteVisitorTarget] = useState<SiteVisitor | null>(null);
+  const [deleteIncidentTarget, setDeleteIncidentTarget] = useState<SafetyIncident | null>(null);
 
   const canLog =
     activeRole !== 'Executive' &&
     activeRole !== 'External Auditor' &&
     activeRole !== 'Document Controller';
+  const canDelete = activeRole === 'Administrator' || activeRole === 'Project Manager';
 
-  // Sync tab when navigating directly to 'incidents' or 'visitors'
   useEffect(() => {
     if (route === 'incidents') setActiveTab('incidents');
     else if (route === 'visitors') setActiveTab('visitors');
   }, [route]);
 
+  const initialProjId =
+    contextProjectId && projects.some((p) => p.id === contextProjectId)
+      ? contextProjectId
+      : projects[0]?.id || '';
+
   // Visitor form
-  const [visitorProjectId, setVisitorProjectId] = useState(projects[0]?.id || '');
+  const [visitorProjectId, setVisitorProjectId] = useState(initialProjId);
   const [visitorSiteId, setVisitorSiteId] = useState('');
   const [visitorName, setVisitorName] = useState('');
   const [visitorOrg, setVisitorOrg] = useState('');
@@ -48,7 +63,7 @@ export function SiteVisitorsAndIncidentsView() {
   const [approvedBy, setApprovedBy] = useState(profile?.name || '');
 
   // Incident form
-  const [incidentProjectId, setIncidentProjectId] = useState(projects[0]?.id || '');
+  const [incidentProjectId, setIncidentProjectId] = useState(initialProjId);
   const [incidentSiteId, setIncidentSiteId] = useState('');
   const [severity, setSeverity] = useState<SafetyIncident['severity']>('Medium');
   const [description, setDescription] = useState('');
@@ -57,14 +72,21 @@ export function SiteVisitorsAndIncidentsView() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (contextProjectId && projects.some((p) => p.id === contextProjectId)) {
+      setVisitorProjectId(contextProjectId);
+      setIncidentProjectId(contextProjectId);
+      return;
+    }
     if (!visitorProjectId && projects[0]?.id) setVisitorProjectId(projects[0].id);
     if (!incidentProjectId && projects[0]?.id) setIncidentProjectId(projects[0].id);
-  }, [projects, visitorProjectId, incidentProjectId]);
+  }, [projects, contextProjectId, visitorProjectId, incidentProjectId]);
 
   const visitorProjectSites = sites.filter((s) => s.projectId === visitorProjectId);
   const incidentProjectSites = sites.filter((s) => s.projectId === incidentProjectId);
 
   const filteredVisitors = siteVisitors.filter((v) => {
+    if (visitorStatusFilter === 'ONSITE' && v.checkOutDate) return false;
+    if (visitorStatusFilter === 'OUT' && !v.checkOutDate) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -75,6 +97,7 @@ export function SiteVisitorsAndIncidentsView() {
   });
 
   const filteredIncidents = safetyIncidents.filter((i) => {
+    if (incidentStatusFilter !== 'ALL' && i.status !== incidentStatusFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -175,15 +198,56 @@ export function SiteVisitorsAndIncidentsView() {
     }
   };
 
+  const handleExportCsv = () => {
+    if (activeTab === 'visitors') {
+      exportToCsv(
+        `site-visitors-${activeTenant.code}.csv`,
+        ['Visitor Name', 'Organization', 'Badge No', 'Project', 'Site', 'Purpose', 'Check-In', 'Check-Out', 'Approved By'],
+        filteredVisitors.map((v) => [
+          v.visitorName,
+          v.organization,
+          v.badgeNo,
+          projectMap.get(v.projectId)?.code || v.projectId,
+          siteMap.get(v.siteId)?.name || v.siteId,
+          v.purpose,
+          v.checkInDate,
+          v.checkOutDate || 'On Site',
+          v.approvedBy,
+        ])
+      );
+      return;
+    }
+    exportToCsv(
+      `safety-incidents-${activeTenant.code}.csv`,
+      ['Date', 'Project', 'Severity', 'Description', 'Corrective Action', 'Reported By', 'Status'],
+      filteredIncidents.map((i) => [
+        i.incidentDate,
+        projectMap.get(i.projectId)?.code || i.projectId,
+        i.severity,
+        i.description,
+        i.correctiveAction,
+        i.reportedBy,
+        i.status,
+      ])
+    );
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Site Visitors & Safety Incidents"
         subtitle="Log official site visitors, badge numbers, check-in/out records, and occupational health & safety incident reports."
         actions={
-          canLog ? (
-            <div className="flex items-center gap-2">
-              {activeTab === 'visitors' ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              Export CSV
+            </button>
+            {canLog && (
+              activeTab === 'visitors' ? (
                 <button
                   type="button"
                   onClick={handleOpenVisitorModal}
@@ -201,9 +265,9 @@ export function SiteVisitorsAndIncidentsView() {
                   <Plus className="w-3.5 h-3.5" />
                   Report Safety Incident
                 </button>
-              )}
-            </div>
-          ) : undefined
+              )
+            )}
+          </div>
         }
       />
 
@@ -225,7 +289,7 @@ export function SiteVisitorsAndIncidentsView() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl border border-slate-200 max-w-md">
+      <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl border border-slate-200 max-w-md tabular-nums">
         <button
           type="button"
           onClick={() => setActiveTab('visitors')}
@@ -246,7 +310,7 @@ export function SiteVisitorsAndIncidentsView() {
         </button>
       </div>
 
-      <div className="flex items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3">
         <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -261,6 +325,28 @@ export function SiteVisitorsAndIncidentsView() {
             className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-slate-500"
           />
         </div>
+        {activeTab === 'visitors' ? (
+          <select
+            value={visitorStatusFilter}
+            onChange={(e) => setVisitorStatusFilter(e.target.value as 'ALL' | 'ONSITE' | 'OUT')}
+            className="h-9 px-3 text-xs font-medium bg-white border border-slate-300 rounded-lg cursor-pointer"
+          >
+            <option value="ALL">All Visitors</option>
+            <option value="ONSITE">Currently On Site</option>
+            <option value="OUT">Checked Out</option>
+          </select>
+        ) : (
+          <select
+            value={incidentStatusFilter}
+            onChange={(e) => setIncidentStatusFilter(e.target.value as 'ALL' | SafetyIncident['status'])}
+            className="h-9 px-3 text-xs font-medium bg-white border border-slate-300 rounded-lg cursor-pointer"
+          >
+            <option value="ALL">All Incident Statuses</option>
+            <option value="Open">Open</option>
+            <option value="Investigating">Investigating</option>
+            <option value="Resolved">Resolved</option>
+          </select>
+        )}
       </div>
 
       {activeTab === 'visitors' ? (
@@ -272,7 +358,7 @@ export function SiteVisitorsAndIncidentsView() {
             onAction={canLog ? handleOpenVisitorModal : undefined}
           />
         ) : (
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="divide-y divide-slate-200">
               {filteredVisitors.map((v) => {
                 const proj = projectMap.get(v.projectId);
@@ -289,7 +375,7 @@ export function SiteVisitorsAndIncidentsView() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-semibold text-slate-900">{v.visitorName}</span>
-                          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 border text-slate-700">
+                          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700">
                             Badge {v.badgeNo}
                           </span>
                           {proj && (
@@ -302,7 +388,7 @@ export function SiteVisitorsAndIncidentsView() {
                         <div className="text-xs text-slate-600 mt-1">
                           {v.organization} · Purpose: {v.purpose}
                         </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5 font-mono">
+                        <div className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
                           Check-in: {v.checkInDate.replace('T', ' ').slice(0, 16)}
                           {v.checkOutDate ? ` · Check-out: ${v.checkOutDate.replace('T', ' ').slice(0, 16)}` : ' · On Site'}
                         </div>
@@ -320,6 +406,17 @@ export function SiteVisitorsAndIncidentsView() {
                           Check Out
                         </button>
                       )}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteVisitorTarget(v)}
+                          className="inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded border border-transparent hover:border-red-200 cursor-pointer"
+                          title="Delete visitor log"
+                          aria-label={`Delete visitor log for ${v.visitorName}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -335,7 +432,7 @@ export function SiteVisitorsAndIncidentsView() {
           onAction={canLog ? handleOpenIncidentModal : undefined}
         />
       ) : (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="divide-y divide-slate-200">
             {filteredIncidents.map((inc) => {
               const proj = projectMap.get(inc.projectId);
@@ -362,7 +459,7 @@ export function SiteVisitorsAndIncidentsView() {
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-semibold text-slate-900">{inc.description}</span>
                           <span
-                            className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded border ${
+                            className={`px-2 py-0.5 text-xs font-medium rounded border ${
                               inc.severity === 'Critical' || inc.severity === 'High'
                                 ? 'bg-red-50 border-red-200 text-red-800'
                                 : 'bg-amber-50 border-amber-200 text-amber-800'
@@ -376,7 +473,7 @@ export function SiteVisitorsAndIncidentsView() {
                           <strong>Corrective Action: </strong>
                           {inc.correctiveAction}
                         </div>
-                        <div className="text-[11px] text-slate-400 mt-1 font-mono">
+                        <div className="text-[11px] text-slate-400 mt-1 font-mono tabular-nums">
                           Reported by {inc.reportedBy} on {inc.incidentDate}
                         </div>
                       </div>
@@ -401,6 +498,17 @@ export function SiteVisitorsAndIncidentsView() {
                           className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer"
                         >
                           Mark Resolved
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteIncidentTarget(inc)}
+                          className="inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded border border-transparent hover:border-red-200 cursor-pointer"
+                          title="Delete incident record"
+                          aria-label="Delete incident record"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
@@ -465,6 +573,7 @@ export function SiteVisitorsAndIncidentsView() {
               <input
                 type="text"
                 required
+                maxLength={160}
                 value={visitorName}
                 onChange={(e) => setVisitorName(e.target.value)}
                 placeholder="Dr. Aliyu Mohammed"
@@ -476,6 +585,7 @@ export function SiteVisitorsAndIncidentsView() {
               <input
                 type="text"
                 required
+                maxLength={160}
                 value={visitorOrg}
                 onChange={(e) => setVisitorOrg(e.target.value)}
                 placeholder="Federal Ministry of Works"
@@ -490,6 +600,7 @@ export function SiteVisitorsAndIncidentsView() {
               <input
                 type="text"
                 required
+                maxLength={64}
                 value={badgeNo}
                 onChange={(e) => setBadgeNo(e.target.value)}
                 placeholder="FMW-VST-045"
@@ -503,6 +614,7 @@ export function SiteVisitorsAndIncidentsView() {
               <input
                 type="text"
                 required
+                maxLength={160}
                 value={approvedBy}
                 onChange={(e) => setApprovedBy(e.target.value)}
                 placeholder="Project Manager Name"
@@ -516,6 +628,7 @@ export function SiteVisitorsAndIncidentsView() {
             <textarea
               rows={3}
               required
+              maxLength={500}
               value={visitorPurpose}
               onChange={(e) => setVisitorPurpose(e.target.value)}
               placeholder="Geotechnical audit & alignment inspection..."
@@ -608,6 +721,7 @@ export function SiteVisitorsAndIncidentsView() {
               <input
                 type="text"
                 required
+                maxLength={160}
                 value={reportedBy}
                 onChange={(e) => setReportedBy(e.target.value)}
                 placeholder="HSE Officer Name"
@@ -621,6 +735,7 @@ export function SiteVisitorsAndIncidentsView() {
             <textarea
               rows={3}
               required
+              maxLength={1000}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Detail what occurred, equipment involved, and location..."
@@ -635,6 +750,7 @@ export function SiteVisitorsAndIncidentsView() {
             <textarea
               rows={3}
               required
+              maxLength={1000}
               value={correctiveAction}
               onChange={(e) => setCorrectiveAction(e.target.value)}
               placeholder="Immediate containment, equipment shutdown, PPE enforcement..."
@@ -660,6 +776,32 @@ export function SiteVisitorsAndIncidentsView() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteVisitorTarget)}
+        title="Delete Site Visitor Record"
+        message={`Remove visitor log for ${deleteVisitorTarget?.visitorName} (${deleteVisitorTarget?.badgeNo})?`}
+        confirmLabel="Delete Log"
+        destructive
+        onCancel={() => setDeleteVisitorTarget(null)}
+        onConfirm={() => {
+          if (deleteVisitorTarget) void deleteSiteVisitor(deleteVisitorTarget.id);
+          setDeleteVisitorTarget(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteIncidentTarget)}
+        title="Delete Safety Incident"
+        message={`Remove this ${deleteIncidentTarget?.severity} severity HSE incident report from the register?`}
+        confirmLabel="Delete Incident"
+        destructive
+        onCancel={() => setDeleteIncidentTarget(null)}
+        onConfirm={() => {
+          if (deleteIncidentTarget) void deleteSafetyIncident(deleteIncidentTarget.id);
+          setDeleteIncidentTarget(null);
+        }}
+      />
     </div>
   );
 }

@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CalendarRange, TrendingUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { computeProjectMetrics, formatNaira } from '../utils/calculations';
-import { EmptyState, KpiCard, PageHeader } from './ui/Primitives';
+import { EmptyState, KpiCard, PageHeader, StatusTag } from './ui/Primitives';
 
 export function ProjectRiskForecastView() {
   const {
@@ -16,45 +16,60 @@ export function ProjectRiskForecastView() {
     payments,
     variations,
     settings,
+    selectedProjectId: contextProjectId,
+    navigate,
   } = useApp();
 
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id || '');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    contextProjectId && projects.some((p) => p.id === contextProjectId)
+      ? contextProjectId
+      : projects[0]?.id || ''
+  );
 
   useEffect(() => {
     if (!projects.length) return;
+    if (contextProjectId && projects.some((p) => p.id === contextProjectId)) {
+      setSelectedProjectId(contextProjectId);
+      return;
+    }
     if (!selectedProjectId || !projects.some((p) => p.id === selectedProjectId)) {
       setSelectedProjectId(projects[0].id);
     }
-  }, [projects, selectedProjectId]);
+  }, [projects, contextProjectId, selectedProjectId]);
+
+  const portfolioForecasts = useMemo(() => {
+    return projects
+      .map((p) => {
+        const m = computeProjectMetrics(
+          p,
+          activities,
+          sites,
+          fieldReports,
+          issues,
+          risks,
+          inspections,
+          payments,
+          variations,
+          settings
+        );
+        const slipDays = m.variance < 0 ? Math.round(Math.abs(m.variance) * 2.4) : 0;
+        const costOverrunGap = Math.max(0, m.financialProgress - m.physicalProgress);
+        const burnExposure = Math.round(
+          m.adjustedContractValue * ((costOverrunGap + m.openIssuesCount * 0.8) / 100)
+        );
+        return { project: p, metrics: m, slipDays, burnExposure };
+      })
+      .sort((a, b) => b.slipDays - a.slipDays || a.metrics.healthScore - b.metrics.healthScore);
+  }, [projects, activities, sites, fieldReports, issues, risks, inspections, payments, variations, settings]);
 
   const currentProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
   const activeProjectId = currentProject?.id || '';
-
-  const metrics = currentProject
-    ? computeProjectMetrics(
-        currentProject,
-        activities,
-        sites,
-        fieldReports,
-        issues,
-        risks,
-        inspections,
-        payments,
-        variations,
-        settings
-      )
-    : null;
+  const selectedRow = portfolioForecasts.find((r) => r.project.id === activeProjectId) || portfolioForecasts[0];
+  const metrics = selectedRow?.metrics ?? null;
 
   const isLagging = Boolean(metrics && metrics.variance < 0);
-  const estimatedSlipDays =
-    metrics && metrics.variance < 0 ? Math.round(Math.abs(metrics.variance) * 2.4) : 0;
-
-  const costOverrunGap = metrics
-    ? Math.max(0, metrics.financialProgress - metrics.physicalProgress)
-    : 0;
-  const burnRateExposure = metrics
-    ? Math.round(metrics.adjustedContractValue * ((costOverrunGap + metrics.openIssuesCount * 0.8) / 100))
-    : 0;
+  const estimatedSlipDays = selectedRow?.slipDays ?? 0;
+  const burnRateExposure = selectedRow?.burnExposure ?? 0;
 
   if (!projects.length) {
     return (
@@ -75,19 +90,31 @@ export function ProjectRiskForecastView() {
     <div className="space-y-5">
       <PageHeader
         title="Schedule & Risk Forecast Analytics"
-        subtitle="Predictive forecasting analyzing lagging milestones, reporting discipline, and open issues to estimate completion slippage and cost exposure."
+        subtitle="Deterministic variance forecasting across lagging milestones, reporting discipline, and open issues to estimate completion slippage and financial exposure."
         actions={
-          <select
-            value={activeProjectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="h-9 px-3 text-xs font-semibold bg-white border border-slate-300 rounded-lg cursor-pointer max-w-[260px]"
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.code} — {p.name}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={activeProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              className="h-9 px-3 text-xs font-semibold bg-white border border-slate-300 rounded-lg cursor-pointer max-w-[260px]"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} — {p.name}
+                </option>
+              ))}
+            </select>
+            {currentProject && (
+              <button
+                type="button"
+                onClick={() => navigate('gantt', { projectId: currentProject.id })}
+                className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <CalendarRange className="w-3.5 h-3.5" />
+                View Gantt
+              </button>
+            )}
+          </div>
         }
       />
 
@@ -120,14 +147,25 @@ export function ProjectRiskForecastView() {
         </div>
       )}
 
-      {/* Predictive Intelligence Summary Card */}
-      <div className="bg-gradient-to-br from-slate-900 to-slate-950 text-white rounded-2xl p-6 shadow-md space-y-4">
-        <div className="flex items-center gap-2.5 text-amber-400 font-display font-bold text-sm">
-          <Sparkles className="w-4 h-4" />
-          Schedule & Delivery Risk Outlook
+      {/* Forecast Outlook Card */}
+      <div className="bg-slate-900 border border-slate-800 text-white rounded-xl p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 text-amber-400 font-display font-bold text-sm">
+            <TrendingUp className="w-4 h-4" />
+            Schedule & Delivery Risk Outlook
+          </div>
+          {currentProject && (
+            <button
+              type="button"
+              onClick={() => navigate('project-details', { projectId: currentProject.id })}
+              className="text-xs font-medium text-slate-300 hover:text-white underline cursor-pointer"
+            >
+              Open Project Dossier
+            </button>
+          )}
         </div>
 
-        <div className="space-y-2 text-xs text-slate-300 leading-relaxed">
+        <div className="space-y-2 text-xs text-slate-300 leading-relaxed tabular-nums">
           <p>
             Based on work package progression, approved variations, and site reporting discipline across{' '}
             <span className="text-white font-semibold">{currentProject?.name}</span>:
@@ -160,7 +198,7 @@ export function ProjectRiskForecastView() {
               <div key={f.label} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-slate-800">{f.label}</span>
-                  <span className="font-mono font-semibold text-slate-900">
+                  <span className="font-mono tabular-nums font-semibold text-slate-900">
                     {f.score}/100 (Wt {f.weight})
                   </span>
                 </div>
@@ -172,12 +210,78 @@ export function ProjectRiskForecastView() {
                     style={{ width: `${f.score}%` }}
                   />
                 </div>
-                <div className="text-[10px] text-slate-500">{f.detail}</div>
+                <div className="text-[11px] text-slate-500">{f.detail}</div>
               </div>
             ))}
           </div>
         </div>
       )}
+
+      {/* Portfolio Comparative Slippage & Exposure Matrix */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Portfolio Slippage & Exposure Ranking</h3>
+            <p className="text-xs text-slate-500">Click any project row to inspect its detailed forecast factors.</p>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <tr>
+                <th className="py-2.5 px-4 font-semibold">Project</th>
+                <th className="py-2.5 px-4 font-semibold">Status</th>
+                <th className="py-2.5 px-4 font-semibold text-right">Health</th>
+                <th className="py-2.5 px-4 font-semibold text-right">Variance</th>
+                <th className="py-2.5 px-4 font-semibold text-right">Est. Slip</th>
+                <th className="py-2.5 px-4 font-semibold text-right">Burn Exposure</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 tabular-nums">
+              {portfolioForecasts.map((row) => {
+                const isSelected = row.project.id === activeProjectId;
+                return (
+                  <tr
+                    key={row.project.id}
+                    onClick={() => setSelectedProjectId(row.project.id)}
+                    className={`cursor-pointer transition-colors ${
+                      isSelected ? 'bg-amber-50/70' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <td className="py-2.5 px-4">
+                      <div className="font-semibold text-slate-900">{row.project.code}</div>
+                      <div className="text-[11px] text-slate-500 truncate max-w-[260px]">{row.project.name}</div>
+                    </td>
+                    <td className="py-2.5 px-4">
+                      <StatusTag label={row.project.status} />
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900">
+                      {row.metrics.healthScore}/100
+                    </td>
+                    <td
+                      className={`py-2.5 px-4 text-right font-mono font-semibold ${
+                        row.metrics.variance < 0 ? 'text-amber-700' : 'text-emerald-800'
+                      }`}
+                    >
+                      {row.metrics.variance >= 0 ? `+${row.metrics.variance}%` : `${row.metrics.variance}%`}
+                    </td>
+                    <td
+                      className={`py-2.5 px-4 text-right font-mono font-semibold ${
+                        row.slipDays > 15 ? 'text-red-700' : row.slipDays > 0 ? 'text-amber-700' : 'text-emerald-800'
+                      }`}
+                    >
+                      {row.slipDays > 0 ? `+${row.slipDays}d` : '0d'}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono text-slate-800">
+                      {formatNaira(row.burnExposure, true)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

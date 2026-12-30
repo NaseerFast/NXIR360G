@@ -366,12 +366,16 @@ interface AppContextValue {
   createDocument: (data: Omit<ProjectDocument, 'id'>) => Promise<string>;
   createComplianceDoc: (data: Omit<ComplianceDocument, 'id' | 'updatedAt'>) => Promise<string>;
   updateComplianceDoc: (id: string, data: Partial<ComplianceDocument>) => Promise<void>;
+  deleteComplianceDoc: (id: string) => Promise<void>;
   createSiteVisitor: (data: Omit<SiteVisitor, 'id'>) => Promise<string>;
   updateSiteVisitor: (id: string, data: Partial<SiteVisitor>) => Promise<void>;
+  deleteSiteVisitor: (id: string) => Promise<void>;
   createSafetyIncident: (data: Omit<SafetyIncident, 'id'>) => Promise<string>;
   updateSafetyIncident: (id: string, data: Partial<SafetyIncident>) => Promise<void>;
+  deleteSafetyIncident: (id: string) => Promise<void>;
   createMilestoneClaim: (data: Omit<MilestoneClaim, 'id' | 'claimantUid' | 'submittedAt' | 'updatedAt'>) => Promise<string>;
   updateMilestoneClaim: (id: string, data: Partial<MilestoneClaim>) => Promise<void>;
+  deleteMilestoneClaim: (id: string) => Promise<void>;
   updateUserAdmin: (
     uid: string,
     patch: Partial<Pick<UserProfile, 'role' | 'accountStatus' | 'assignedProjectIds' | 'tenantId' | 'platformRole'>>
@@ -1154,6 +1158,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const canReadTenders = isPlatformAccount || roleHasPermission(profile.role, 'tenders.view');
       const isBidderOnly = !isPlatformAccount && profile.role === 'Subcontractor';
+      const canReadCompliance =
+        isPlatformAccount ||
+        [
+          'Administrator',
+          'Executive',
+          'Project Manager',
+          'Procurement Officer',
+          'Quantity Surveyor',
+          'Document Controller',
+          'External Auditor',
+          'Subcontractor',
+        ].includes(profile.role);
+      const canReadClaims =
+        isPlatformAccount ||
+        [
+          'Administrator',
+          'Executive',
+          'Project Manager',
+          'Procurement Officer',
+          'Finance',
+          'Quantity Surveyor',
+          'External Auditor',
+          'Subcontractor',
+        ].includes(profile.role);
 
       const [
         tenantSnap,
@@ -1221,10 +1249,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 : scopedQ('bids', 300)
             ).catch(() => null)
           : Promise.resolve(null),
-        getDocs(scopedQ('complianceDocs', 200)).catch(() => null),
+        canReadCompliance
+          ? getDocs(
+              isBidderOnly
+                ? query(
+                    collection(db, 'complianceDocs'),
+                    where('tenantId', '==', scopeTenant),
+                    where('contractorUid', '==', firebaseUser.uid),
+                    limit(100)
+                  )
+                : scopedQ('complianceDocs', 200)
+            ).catch(() => null)
+          : Promise.resolve(null),
         getDocs(scopedQ('siteVisitors', 200)).catch(() => null),
         getDocs(scopedQ('safetyIncidents', 200)).catch(() => null),
-        getDocs(scopedQ('milestoneClaims', 200)).catch(() => null),
+        canReadClaims
+          ? getDocs(
+              isBidderOnly
+                ? query(
+                    collection(db, 'milestoneClaims'),
+                    where('tenantId', '==', scopeTenant),
+                    where('claimantUid', '==', firebaseUser.uid),
+                    limit(100)
+                  )
+                : scopedQ('milestoneClaims', 200)
+            ).catch(() => null)
+          : Promise.resolve(null),
         getDocs(scopedQ('documents', 200)),
         getDocs(scopedQ('auditLogs', 200)),
         getDocs(scopedQ('teamDirectory', 150)),
@@ -3488,16 +3538,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const prev = allComplianceDocs.find((d) => d.id === id);
       if (!prev) return;
       const nowIso = new Date().toISOString();
+      const patch: Partial<ComplianceDocument> = {
+        ...(data.contractorName !== undefined ? { contractorName: data.contractorName.trim() } : {}),
+        ...(data.docType !== undefined ? { docType: data.docType } : {}),
+        ...(data.referenceNo !== undefined ? { referenceNo: data.referenceNo.trim() } : {}),
+        ...(data.expiryDate !== undefined ? { expiryDate: data.expiryDate } : {}),
+        ...(data.fileUrl !== undefined ? { fileUrl: data.fileUrl.trim() } : {}),
+        ...(data.status !== undefined ? { status: data.status } : {}),
+        updatedAt: nowIso,
+      };
       const merged: ComplianceDocument = {
         ...prev,
-        ...data,
+        ...patch,
         id,
         tenantId: prev.tenantId || activeTenantId,
-        updatedAt: nowIso,
       };
       try {
         if (authProvider === 'firebase') {
-          await setDoc(doc(db, 'complianceDocs', id), merged);
+          await updateDoc(doc(db, 'complianceDocs', id), patch as Record<string, unknown>);
         }
         setComplianceDocs((list) => list.map((d) => (d.id === id ? merged : d)));
         await addAuditLog('Updated Compliance Certificate', 'ComplianceDocument', id, prev.status, merged.status);
@@ -3507,6 +3565,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [allComplianceDocs, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const deleteComplianceDoc = useCallback(
+    async (id: string) => {
+      const prev = allComplianceDocs.find((d) => d.id === id);
+      try {
+        if (authProvider === 'firebase') {
+          await deleteDoc(doc(db, 'complianceDocs', id));
+        }
+        setComplianceDocs((list) => list.filter((d) => d.id !== id));
+        await addAuditLog('Deleted Compliance Certificate', 'ComplianceDocument', id, prev?.referenceNo || id, 'Deleted');
+        notify('info', 'Compliance certificate removed.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `complianceDocs/${id}`);
+      }
+    },
+    [allComplianceDocs, authProvider, addAuditLog, notify]
   );
 
   const createSiteVisitor = useCallback(
@@ -3544,15 +3619,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (id: string, data: Partial<SiteVisitor>) => {
       const prev = allSiteVisitors.find((v) => v.id === id);
       if (!prev) return;
+      const patch: Partial<SiteVisitor> = {
+        ...(data.checkOutDate !== undefined ? { checkOutDate: data.checkOutDate } : {}),
+        ...(data.approvedBy !== undefined ? { approvedBy: data.approvedBy.trim() } : {}),
+        ...(data.purpose !== undefined ? { purpose: data.purpose.trim() } : {}),
+      };
       const merged: SiteVisitor = {
         ...prev,
-        ...data,
+        ...patch,
         id,
         tenantId: prev.tenantId || activeTenantId,
       };
       try {
         if (authProvider === 'firebase') {
-          await setDoc(doc(db, 'siteVisitors', id), merged);
+          await updateDoc(doc(db, 'siteVisitors', id), patch as Record<string, unknown>);
         }
         setSiteVisitors((list) => list.map((v) => (v.id === id ? merged : v)));
         await addAuditLog('Updated Site Visitor', 'SiteVisitor', id, prev.checkOutDate || 'On Site', merged.checkOutDate || 'Updated');
@@ -3562,6 +3642,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [allSiteVisitors, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const deleteSiteVisitor = useCallback(
+    async (id: string) => {
+      const prev = allSiteVisitors.find((v) => v.id === id);
+      try {
+        if (authProvider === 'firebase') {
+          await deleteDoc(doc(db, 'siteVisitors', id));
+        }
+        setSiteVisitors((list) => list.filter((v) => v.id !== id));
+        await addAuditLog('Deleted Site Visitor Log', 'SiteVisitor', id, prev?.visitorName || id, 'Deleted');
+        notify('info', 'Visitor record removed.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `siteVisitors/${id}`);
+      }
+    },
+    [allSiteVisitors, authProvider, addAuditLog, notify]
   );
 
   const createSafetyIncident = useCallback(
@@ -3598,15 +3695,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (id: string, data: Partial<SafetyIncident>) => {
       const prev = allSafetyIncidents.find((i) => i.id === id);
       if (!prev) return;
+      const patch: Partial<SafetyIncident> = {
+        ...(data.status !== undefined ? { status: data.status } : {}),
+        ...(data.correctiveAction !== undefined ? { correctiveAction: data.correctiveAction.trim() } : {}),
+        ...(data.severity !== undefined ? { severity: data.severity } : {}),
+        ...(data.description !== undefined ? { description: data.description.trim() } : {}),
+      };
       const merged: SafetyIncident = {
         ...prev,
-        ...data,
+        ...patch,
         id,
         tenantId: prev.tenantId || activeTenantId,
       };
       try {
         if (authProvider === 'firebase') {
-          await setDoc(doc(db, 'safetyIncidents', id), merged);
+          await updateDoc(doc(db, 'safetyIncidents', id), patch as Record<string, unknown>);
         }
         setSafetyIncidents((list) => list.map((i) => (i.id === id ? merged : i)));
         await addAuditLog('Updated Safety Incident', 'SafetyIncident', id, prev.status, merged.status);
@@ -3616,6 +3719,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [allSafetyIncidents, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const deleteSafetyIncident = useCallback(
+    async (id: string) => {
+      const prev = allSafetyIncidents.find((i) => i.id === id);
+      try {
+        if (authProvider === 'firebase') {
+          await deleteDoc(doc(db, 'safetyIncidents', id));
+        }
+        setSafetyIncidents((list) => list.filter((i) => i.id !== id));
+        await addAuditLog('Deleted Safety Incident', 'SafetyIncident', id, prev?.description?.slice(0, 80) || id, 'Deleted');
+        notify('info', 'Safety incident removed.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `safetyIncidents/${id}`);
+      }
+    },
+    [allSafetyIncidents, authProvider, addAuditLog, notify]
   );
 
   const createMilestoneClaim = useCallback(
@@ -3656,16 +3776,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const prev = allMilestoneClaims.find((c) => c.id === id);
       if (!prev) return;
       const nowIso = new Date().toISOString();
+      const patch: Partial<MilestoneClaim> = {
+        ...(data.status !== undefined ? { status: data.status } : {}),
+        ...(data.description !== undefined ? { description: data.description.trim() } : {}),
+        ...(data.claimAmount !== undefined ? { claimAmount: Number(data.claimAmount) } : {}),
+        updatedAt: nowIso,
+      };
       const merged: MilestoneClaim = {
         ...prev,
-        ...data,
+        ...patch,
         id,
         tenantId: prev.tenantId || activeTenantId,
-        updatedAt: nowIso,
       };
       try {
         if (authProvider === 'firebase') {
-          await setDoc(doc(db, 'milestoneClaims', id), merged);
+          await updateDoc(doc(db, 'milestoneClaims', id), patch as Record<string, unknown>);
         }
         setMilestoneClaims((list) => list.map((c) => (c.id === id ? merged : c)));
         await addAuditLog('Updated Milestone Claim', 'MilestoneClaim', id, prev.status, merged.status);
@@ -3675,6 +3800,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [allMilestoneClaims, activeTenantId, authProvider, addAuditLog, notify]
+  );
+
+  const deleteMilestoneClaim = useCallback(
+    async (id: string) => {
+      const prev = allMilestoneClaims.find((c) => c.id === id);
+      try {
+        if (authProvider === 'firebase') {
+          await deleteDoc(doc(db, 'milestoneClaims', id));
+        }
+        setMilestoneClaims((list) => list.filter((c) => c.id !== id));
+        await addAuditLog('Deleted Milestone Claim', 'MilestoneClaim', id, prev?.claimantName || id, 'Deleted');
+        notify('info', 'Milestone claim removed.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `milestoneClaims/${id}`);
+      }
+    },
+    [allMilestoneClaims, authProvider, addAuditLog, notify]
   );
 
   const updateUserAdmin = useCallback(
@@ -4199,12 +4341,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     createDocument,
     createComplianceDoc,
     updateComplianceDoc,
+    deleteComplianceDoc,
     createSiteVisitor,
     updateSiteVisitor,
+    deleteSiteVisitor,
     createSafetyIncident,
     updateSafetyIncident,
+    deleteSafetyIncident,
     createMilestoneClaim,
     updateMilestoneClaim,
+    deleteMilestoneClaim,
     updateUserAdmin,
     updateUserPlatformRole,
     createTenant,

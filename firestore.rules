@@ -235,6 +235,38 @@ service cloud.firestore {
       return isOrgMember() && myRole() == 'Subcontractor';
     }
 
+    function isComplianceInternalViewer() {
+      return isPlatformStaff() || (isOrgMember() && myRole() in [
+        'Administrator',
+        'Executive',
+        'Project Manager',
+        'Procurement Officer',
+        'Quantity Surveyor',
+        'Document Controller',
+        'External Auditor'
+      ]);
+    }
+
+    function isComplianceManager() {
+      return isManagerOrAdmin() || (
+        isVerified()
+        && myRole() in ['Procurement Officer', 'Quantity Surveyor', 'Document Controller']
+        && hasActiveWorkspaceAccess()
+      );
+    }
+
+    function isClaimInternalViewer() {
+      return isPlatformStaff() || (isOrgMember() && myRole() in [
+        'Administrator',
+        'Executive',
+        'Project Manager',
+        'Procurement Officer',
+        'Finance',
+        'Quantity Surveyor',
+        'External Auditor'
+      ]);
+    }
+
     function isNonEmptyStr(val, maxLen) {
       return val is string && val.size() >= 1 && val.size() <= maxLen;
     }
@@ -245,6 +277,10 @@ service cloud.firestore {
 
     function isOptNum(data, key) {
       return !(key in data) || (data[key] is number);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
     }
 
     function isValidRole(r) {
@@ -574,56 +610,68 @@ service cloud.firestore {
 
     function isValidComplianceDoc(data) {
       return data.keys().hasAll(['contractorName', 'contractorUid', 'docType', 'referenceNo', 'expiryDate', 'status'])
+        && data.keys().hasOnly(['id', 'tenantId', 'contractorName', 'contractorUid', 'docType', 'referenceNo', 'expiryDate', 'fileUrl', 'status', 'updatedAt', 'isDemo'])
+        && isOptStr(data, 'id', 128)
         && isNonEmptyStr(data.contractorName, 160)
         && isNonEmptyStr(data.contractorUid, 128)
         && data.docType in ['TCC', 'Pension', 'Insurance', 'NSITF', 'Other']
         && isNonEmptyStr(data.referenceNo, 80)
-        && isNonEmptyStr(data.expiryDate, 32)
+        && isNonEmptyStr(data.expiryDate, 40)
         && data.status in ['Valid', 'Expiring Soon', 'Expired']
         && isOptStr(data, 'tenantId', 64)
         && isOptStr(data, 'fileUrl', 500)
-        && isOptStr(data, 'updatedAt', 40);
+        && isOptStr(data, 'updatedAt', 40)
+        && isOptBool(data, 'isDemo');
     }
 
     function isValidSiteVisitor(data) {
       return data.keys().hasAll(['projectId', 'siteId', 'visitorName', 'organization', 'purpose', 'checkInDate', 'badgeNo', 'approvedBy'])
+        && data.keys().hasOnly(['id', 'tenantId', 'projectId', 'siteId', 'visitorName', 'organization', 'purpose', 'checkInDate', 'checkOutDate', 'badgeNo', 'approvedBy', 'isDemo'])
+        && isOptStr(data, 'id', 128)
         && isNonEmptyStr(data.projectId, 128)
         && isNonEmptyStr(data.siteId, 128)
         && isNonEmptyStr(data.visitorName, 160)
         && isNonEmptyStr(data.organization, 160)
         && isNonEmptyStr(data.purpose, 500)
-        && isNonEmptyStr(data.checkInDate, 32)
+        && isNonEmptyStr(data.checkInDate, 40)
         && isNonEmptyStr(data.badgeNo, 64)
         && isNonEmptyStr(data.approvedBy, 160)
         && isOptStr(data, 'tenantId', 64)
-        && isOptStr(data, 'checkOutDate', 32);
+        && isOptStr(data, 'checkOutDate', 40)
+        && isOptBool(data, 'isDemo');
     }
 
     function isValidSafetyIncident(data) {
       return data.keys().hasAll(['projectId', 'siteId', 'incidentDate', 'severity', 'description', 'reportedBy', 'correctiveAction', 'status'])
+        && data.keys().hasOnly(['id', 'tenantId', 'projectId', 'siteId', 'incidentDate', 'severity', 'description', 'reportedBy', 'correctiveAction', 'status', 'isDemo'])
+        && isOptStr(data, 'id', 128)
         && isNonEmptyStr(data.projectId, 128)
         && isNonEmptyStr(data.siteId, 128)
-        && isNonEmptyStr(data.incidentDate, 32)
+        && isNonEmptyStr(data.incidentDate, 40)
         && data.severity in ['Low', 'Medium', 'High', 'Critical']
         && isNonEmptyStr(data.description, 1000)
         && isNonEmptyStr(data.reportedBy, 160)
         && isNonEmptyStr(data.correctiveAction, 1000)
         && data.status in ['Open', 'Investigating', 'Resolved']
-        && isOptStr(data, 'tenantId', 64);
+        && isOptStr(data, 'tenantId', 64)
+        && isOptBool(data, 'isDemo');
     }
 
     function isValidMilestoneClaim(data) {
       return data.keys().hasAll(['projectId', 'claimantName', 'claimantUid', 'claimAmount', 'description', 'status', 'submittedAt'])
+        && data.keys().hasOnly(['id', 'tenantId', 'projectId', 'tenderId', 'claimantName', 'claimantUid', 'claimAmount', 'description', 'status', 'submittedAt', 'updatedAt', 'isDemo'])
+        && isOptStr(data, 'id', 128)
         && isNonEmptyStr(data.projectId, 128)
         && isNonEmptyStr(data.claimantName, 160)
         && isNonEmptyStr(data.claimantUid, 128)
-        && data.claimAmount is number && data.claimAmount >= 0
+        && data.claimAmount is number && data.claimAmount > 0
         && isNonEmptyStr(data.description, 1000)
         && data.status in ['Draft', 'Submitted', 'Under Valuation', 'Approved', 'Paid', 'Rejected']
         && isNonEmptyStr(data.submittedAt, 40)
         && isOptStr(data, 'tenantId', 64)
         && isOptStr(data, 'tenderId', 128)
-        && isOptStr(data, 'updatedAt', 40);
+        && isOptStr(data, 'updatedAt', 40)
+        && isOptBool(data, 'isDemo');
     }
 
     function isValidAuditLog(data) {
@@ -956,15 +1004,26 @@ service cloud.firestore {
       allow delete: if isValidId(bidId) && isAdmin() && docTenantMatches();
     }
 
-    // Compliance Documents (tenant-isolated)
+    // Compliance Documents (tenant-isolated; Subcontractors strictly see & edit ONLY their own)
     match /complianceDocs/{docId} {
-      allow get: if isValidId(docId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(docId) && isOrgMember() && incomingTenantMatches() && isValidComplianceDoc(incoming())
-        && (isManagerOrAdmin() || myRole() in ['Procurement Officer', 'Quantity Surveyor', 'Document Controller'] || incoming().contractorUid == request.auth.uid);
-      allow update: if isValidId(docId) && isOrgMember()
-        && (isManagerOrAdmin() || myRole() in ['Procurement Officer', 'Quantity Surveyor', 'Document Controller'] || request.auth.uid == resource.data.contractorUid)
-        && docTenantMatches() && incomingTenantMatches() && isValidComplianceDoc(incoming());
+      allow get: if isValidId(docId) && docTenantMatches() && (
+        isComplianceInternalViewer() ||
+        (isTenderBidder() && existing().contractorUid == request.auth.uid)
+      );
+      allow list: if isPlatformStaff()
+        || (isComplianceInternalViewer() && resource.data.tenantId == myTenantId())
+        || (isTenderBidder() && resource.data.tenantId == myTenantId() && resource.data.contractorUid == request.auth.uid);
+      allow create: if isValidId(docId) && isOrgMember() && incomingTenantMatches() && isValidComplianceDoc(incoming()) && (
+        isComplianceManager() ||
+        (isTenderBidder() && incoming().contractorUid == request.auth.uid)
+      );
+      allow update: if isValidId(docId) && docTenantMatches() && incomingTenantMatches() && isValidComplianceDoc(incoming())
+        && incoming().contractorUid == existing().contractorUid
+        && incoming().tenantId == existing().tenantId
+        && (
+          (isComplianceManager() && incoming().diff(existing()).affectedKeys().hasOnly(['contractorName', 'docType', 'referenceNo', 'expiryDate', 'fileUrl', 'status', 'updatedAt'])) ||
+          (isTenderBidder() && existing().contractorUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['docType', 'referenceNo', 'expiryDate', 'fileUrl', 'status', 'updatedAt']))
+        );
       allow delete: if isValidId(docId) && isManagerOrAdmin() && docTenantMatches();
     }
 
@@ -973,27 +1032,56 @@ service cloud.firestore {
       allow get: if isValidId(visitorId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
       allow create: if isValidId(visitorId) && isFieldContributor() && incomingTenantMatches() && isValidSiteVisitor(incoming());
-      allow update: if isValidId(visitorId) && (isManagerOrAdmin() || isFieldContributor()) && docTenantMatches() && incomingTenantMatches() && isValidSiteVisitor(incoming());
+      allow update: if isValidId(visitorId) && (isManagerOrAdmin() || isFieldContributor()) && docTenantMatches() && incomingTenantMatches() && isValidSiteVisitor(incoming())
+        && incoming().projectId == existing().projectId
+        && incoming().siteId == existing().siteId
+        && incoming().tenantId == existing().tenantId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['checkOutDate', 'approvedBy', 'purpose']);
       allow delete: if isValidId(visitorId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Safety Incidents (tenant-isolated)
+    // Safety Incidents (tenant-isolated; Resolved incidents are locked)
     match /safetyIncidents/{incidentId} {
       allow get: if isValidId(incidentId) && docTenantMatches();
       allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(incidentId) && isFieldContributor() && incomingTenantMatches() && isValidSafetyIncident(incoming());
-      allow update: if isValidId(incidentId) && (isInspectionReviewer() || isFieldContributor()) && docTenantMatches() && incomingTenantMatches() && isValidSafetyIncident(incoming());
+      allow create: if isValidId(incidentId) && isFieldContributor() && incomingTenantMatches() && isValidSafetyIncident(incoming())
+        && (isInspectionReviewer() || incoming().status == 'Open');
+      allow update: if isValidId(incidentId) && (isInspectionReviewer() || isFieldContributor()) && docTenantMatches() && incomingTenantMatches() && isValidSafetyIncident(incoming())
+        && incoming().projectId == existing().projectId
+        && incoming().siteId == existing().siteId
+        && incoming().tenantId == existing().tenantId
+        && existing().status != 'Resolved'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'correctiveAction', 'severity', 'description']);
       allow delete: if isValidId(incidentId) && isManagerOrAdmin() && docTenantMatches();
     }
 
-    // Milestone Claims (tenant-isolated)
+    // Milestone Claims (tenant-isolated; Subcontractors strictly see & edit ONLY their own; Paid/Rejected locked)
     match /milestoneClaims/{claimId} {
-      allow get: if isValidId(claimId) && docTenantMatches();
-      allow list: if isPlatformStaff() || (isOrgMember() && resource.data.tenantId == myTenantId());
-      allow create: if isValidId(claimId) && isOrgMember() && incomingTenantMatches() && isValidMilestoneClaim(incoming()) && incoming().claimantUid == request.auth.uid;
+      allow get: if isValidId(claimId) && docTenantMatches() && (
+        isClaimInternalViewer() ||
+        (isTenderBidder() && existing().claimantUid == request.auth.uid)
+      );
+      allow list: if isPlatformStaff()
+        || (isClaimInternalViewer() && resource.data.tenantId == myTenantId())
+        || (isTenderBidder() && resource.data.tenantId == myTenantId() && resource.data.claimantUid == request.auth.uid);
+      allow create: if isValidId(claimId) && isOrgMember() && incomingTenantMatches() && isValidMilestoneClaim(incoming()) && (
+        isFinanceOrAdmin() ||
+        isManagerOrAdmin() ||
+        (incoming().claimantUid == request.auth.uid && incoming().status in ['Draft', 'Submitted'])
+      );
       allow update: if isValidId(claimId) && docTenantMatches() && incomingTenantMatches() && isValidMilestoneClaim(incoming())
-        && (isFinanceOrAdmin() || (request.auth.uid == resource.data.claimantUid && resource.data.status in ['Draft', 'Submitted'] && incoming().status in ['Draft', 'Submitted']));
-      allow delete: if isValidId(claimId) && isAdmin() && docTenantMatches();
+        && incoming().projectId == existing().projectId
+        && incoming().claimantUid == existing().claimantUid
+        && incoming().tenantId == existing().tenantId
+        && !(existing().status in ['Paid', 'Rejected'])
+        && (
+          (isFinanceOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'description', 'claimAmount', 'updatedAt'])) ||
+          (request.auth.uid == existing().claimantUid && existing().status in ['Draft', 'Submitted'] && incoming().status in ['Draft', 'Submitted'] && incoming().diff(existing()).affectedKeys().hasOnly(['claimAmount', 'description', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(claimId) && docTenantMatches() && (
+        isAdmin() ||
+        (request.auth.uid == existing().claimantUid && existing().status == 'Draft')
+      );
     }
 
     // Project Documents (tenant-isolated)

@@ -29,7 +29,7 @@ import {
   Mail,
   HardDrive,
   CalendarRange,
-  Sparkles,
+  TrendingUp,
   UserCheck,
   FileCheck,
   FileSpreadsheet,
@@ -112,7 +112,7 @@ const NAV_GROUPS: {
     title: 'Controls & Quality',
     items: [
       { route: 'risks-issues', label: 'Risks & Issues', icon: AlertTriangle },
-      { route: 'risk-forecast', label: 'Schedule & Risk Forecast', icon: Sparkles },
+      { route: 'risk-forecast', label: 'Schedule & Risk Forecast', icon: TrendingUp },
       { route: 'inspections', label: 'Inspections', icon: ClipboardCheck },
       { route: 'instructions', label: 'Consultant Instructions', icon: FileWarning },
       { route: 'visitors', label: 'Site Visitors & Incidents', icon: UserCheck },

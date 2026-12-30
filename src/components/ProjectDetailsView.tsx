@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Plus, Camera, Trash2, ExternalLink, Edit3, MapPin } from 'lucide-react';
+import { ArrowLeft, Plus, Camera, Trash2, ExternalLink, Edit3, MapPin, CalendarRange, TrendingUp, UserCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import type { SiteStatus, ActivityVerificationStatus, ProjectStatus } from '../types';
@@ -159,6 +159,30 @@ export function ProjectDetailsView() {
             >
               <MapPin className="w-3.5 h-3.5 text-amber-700" />
               Map View
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('gantt', { projectId: project.id })}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <CalendarRange className="w-3.5 h-3.5 text-slate-600" />
+              Gantt
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('risk-forecast', { projectId: project.id })}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <TrendingUp className="w-3.5 h-3.5 text-slate-600" />
+              Forecast
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('visitors', { projectId: project.id })}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <UserCheck className="w-3.5 h-3.5 text-slate-600" />
+              Visitors &amp; HSE
             </button>
             {canManageProjects && (
               <button

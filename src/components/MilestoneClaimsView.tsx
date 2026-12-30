@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Receipt, Search } from 'lucide-react';
+import { Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import type { MilestoneClaim } from '../types';
 import { formatNaira, exportToCsv } from '../utils/calculations';
-import { EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
+import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
 
 export function MilestoneClaimsView() {
   const {
@@ -17,12 +17,14 @@ export function MilestoneClaimsView() {
     notify,
     createMilestoneClaim,
     updateMilestoneClaim,
+    deleteMilestoneClaim,
   } = useApp();
   const { activeTenant } = useTenant();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<MilestoneClaim | null>(null);
 
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
   const [tenderId, setTenderId] = useState('');
@@ -47,6 +49,7 @@ export function MilestoneClaimsView() {
     activeRole === 'Finance' ||
     activeRole === 'Project Manager' ||
     activeRole === 'Administrator';
+  const isAdmin = activeRole === 'Administrator';
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
@@ -205,10 +208,12 @@ export function MilestoneClaimsView() {
           onAction={canSubmit ? handleOpenModal : undefined}
         />
       ) : (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="divide-y divide-slate-200">
             {filteredClaims.map((claim) => {
               const proj = projectMap.get(claim.projectId);
+              const canDeleteThis =
+                isAdmin || (claim.claimantUid === profile?.uid && claim.status === 'Draft');
               return (
                 <div
                   key={claim.id}
@@ -221,7 +226,7 @@ export function MilestoneClaimsView() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-semibold text-slate-900">{claim.claimantName}</span>
-                        <span className="font-mono text-xs font-bold text-slate-900">
+                        <span className="font-mono tabular-nums text-xs font-bold text-slate-900">
                           {formatNaira(claim.claimAmount)}
                         </span>
                         {proj && (
@@ -231,7 +236,7 @@ export function MilestoneClaimsView() {
                         )}
                       </div>
                       <p className="text-xs text-slate-600 mt-1 leading-snug">{claim.description}</p>
-                      <div className="text-[11px] text-slate-400 mt-0.5 font-mono">
+                      <div className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
                         Submitted: {claim.submittedAt.slice(0, 10)}
                       </div>
                     </div>
@@ -284,6 +289,17 @@ export function MilestoneClaimsView() {
                         className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
                       >
                         Mark Paid
+                      </button>
+                    )}
+                    {canDeleteThis && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(claim)}
+                        className="inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded border border-transparent hover:border-red-200 cursor-pointer"
+                        title="Delete claim"
+                        aria-label={`Delete claim from ${claim.claimantName}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
@@ -342,6 +358,7 @@ export function MilestoneClaimsView() {
               <input
                 type="text"
                 required
+                maxLength={160}
                 value={claimantName}
                 onChange={(e) => setClaimantName(e.target.value)}
                 className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg"
@@ -357,7 +374,7 @@ export function MilestoneClaimsView() {
                 value={claimAmount}
                 onChange={(e) => setClaimAmount(e.target.value)}
                 placeholder="e.g., 450000000"
-                className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                className="w-full h-9 px-3 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg"
               />
             </div>
           </div>
@@ -369,6 +386,7 @@ export function MilestoneClaimsView() {
             <textarea
               rows={4}
               required
+              maxLength={1000}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Detail completed milestones, chained work items, and verified physical progress percentage..."
@@ -394,6 +412,21 @@ export function MilestoneClaimsView() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Milestone Claim"
+        message={`Delete milestone claim (${deleteTarget ? formatNaira(deleteTarget.claimAmount) : ''}) from ${deleteTarget?.claimantName}?`}
+        confirmLabel="Delete Claim"
+        destructive
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) {
+            void deleteMilestoneClaim(deleteTarget.id);
+          }
+          setDeleteTarget(null);
+        }}
+      />
     </div>
   );
 }
