@@ -391,6 +391,11 @@ export interface DemoSandboxState {
   sector: TenantSector;
   refSlug: string | null;
   completedStepIds: string[];
+  expiresAt?: number | null;
+  durationMinutes?: number;
+  visitorName?: string | null;
+  visitorEmail?: string | null;
+  visitorOrganisation?: string | null;
   data: DemoSandboxData;
 }
 
@@ -451,6 +456,12 @@ export function createFreshDemoSandboxState(opts?: {
   trackId?: DemoTrackId;
   sector?: TenantSector;
   refSlug?: string | null;
+  role?: UserRole;
+  expiresAt?: number | null;
+  durationMinutes?: number;
+  visitorName?: string | null;
+  visitorEmail?: string | null;
+  visitorOrganisation?: string | null;
 }): DemoSandboxState {
   const trackId = opts?.trackId ?? 'executive';
   const sector = opts?.sector ?? 'GOVERNMENT';
@@ -459,10 +470,15 @@ export function createFreshDemoSandboxState(opts?: {
     version: 1,
     savedAt: new Date().toISOString(),
     trackId,
-    role: config.defaultRole,
+    role: opts?.role ?? config.defaultRole,
     sector,
     refSlug: sanitizeRefSlug(opts?.refSlug),
     completedStepIds: [],
+    expiresAt: typeof opts?.expiresAt === 'number' ? opts.expiresAt : null,
+    durationMinutes: opts?.durationMinutes ?? 60,
+    visitorName: opts?.visitorName?.trim().slice(0, 120) || null,
+    visitorEmail: opts?.visitorEmail?.trim().toLowerCase().slice(0, 160) || null,
+    visitorOrganisation: opts?.visitorOrganisation?.trim().slice(0, 160) || null,
     data: createSyntheticDemoData(),
   };
 }
@@ -488,6 +504,11 @@ export function loadDemoSandboxState(): DemoSandboxState | null {
       completedStepIds: Array.isArray(parsed.completedStepIds)
         ? parsed.completedStepIds.filter((s): s is string => typeof s === 'string').slice(0, 32)
         : [],
+      expiresAt: typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt) ? parsed.expiresAt : null,
+      durationMinutes: typeof parsed.durationMinutes === 'number' && Number.isFinite(parsed.durationMinutes) ? parsed.durationMinutes : 60,
+      visitorName: typeof parsed.visitorName === 'string' ? parsed.visitorName.slice(0, 120) : null,
+      visitorEmail: typeof parsed.visitorEmail === 'string' ? parsed.visitorEmail.slice(0, 160) : null,
+      visitorOrganisation: typeof parsed.visitorOrganisation === 'string' ? parsed.visitorOrganisation.slice(0, 160) : null,
       data: parsed.data,
     };
   } catch {
@@ -515,6 +536,12 @@ export function resetDemoSandboxState(opts?: {
   trackId?: DemoTrackId;
   sector?: TenantSector;
   refSlug?: string | null;
+  role?: UserRole;
+  expiresAt?: number | null;
+  durationMinutes?: number;
+  visitorName?: string | null;
+  visitorEmail?: string | null;
+  visitorOrganisation?: string | null;
 }): DemoSandboxState {
   const fresh = createFreshDemoSandboxState(opts);
   saveDemoSandboxState(fresh);

@@ -3,27 +3,21 @@ import {
   ArrowRight,
   ArrowUpRight,
   Building2,
-  Check,
   Clock,
-  Database,
   Eye,
   EyeOff,
   Play,
-  Settings2,
   ShieldCheck,
   UserCheck,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { laragonMysqlService } from '../services/laragonMysqlService';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import { SafeImage } from './ui/Primitives';
 import { DemoLauncherView } from './DemoLauncherView';
 import {
-  DEMO_TRACKS,
   formatProspectLabel,
   parseDemoUrlParams,
-  type DemoTrackId,
 } from '../services/demoSandboxService';
 
 function readInitialAuthView(): 'login' | 'demo' {
@@ -57,18 +51,9 @@ const GOOGLE_MARK = (
   </svg>
 );
 
-const TRACK_SHORT_LABELS: Record<DemoTrackId, string> = {
-  executive: 'Executive',
-  field_verification: 'Field Loop',
-  commercial: 'Commercial',
-  vendor_bidding: 'Vendor Bid',
-};
-
 export function LoginView() {
   const { tenants } = useTenant();
   const {
-    signInWithLaragon,
-    registerWithLaragon,
     signInWithGoogle,
     signInWithFirebaseEmail,
     registerWithFirebaseEmail,
@@ -95,11 +80,6 @@ export function LoginView() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [endpointUrl, setEndpointUrl] = useState<string>(() => laragonMysqlService.getEndpointUrl());
-  const [showEndpointConfig, setShowEndpointConfig] = useState(false);
-  const [draftEndpoint, setDraftEndpoint] = useState<string>(() => laragonMysqlService.getEndpointUrl());
-  const [endpointStatusMsg, setEndpointStatusMsg] = useState<string | null>(null);
-  const [testingEndpoint, setTestingEndpoint] = useState(false);
 
   const selectableTenants = tenants.filter((t) => t.status !== 'Suspended');
   const isVendorPortal = portalType === 'vendor';
@@ -150,43 +130,6 @@ export function LoginView() {
     clearAuthError();
   };
 
-  const handleSaveEndpoint = async () => {
-    setEndpointStatusMsg(null);
-    setLocalError(null);
-    const trimmed = draftEndpoint.trim();
-    if (!trimmed) {
-      laragonMysqlService.setRuntimeEndpointUrl('');
-      setEndpointUrl('');
-      setEndpointStatusMsg('External SQL API URL cleared.');
-      return;
-    }
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        setLocalError('API URL must start with https:// or http://');
-        return;
-      }
-    } catch {
-      setLocalError('Enter a valid API URL (for example https://your-api.com/api).');
-      return;
-    }
-    laragonMysqlService.setRuntimeEndpointUrl(trimmed);
-    const normalized = laragonMysqlService.getEndpointUrl();
-    setEndpointUrl(normalized);
-    setDraftEndpoint(normalized);
-    setTestingEndpoint(true);
-    try {
-      const status = await laragonMysqlService.checkHealth();
-      setEndpointStatusMsg(
-        status.mode === 'CONNECTED_LIVE'
-          ? 'Connected to SQL API. You can now sign in or create an account.'
-          : status.message
-      );
-    } finally {
-      setTestingEndpoint(false);
-    }
-  };
-
   const handleGoogleContinue = () => {
     if (isVendorPortal && mode === 'signup' && !organisation.trim()) {
       setLocalError(
@@ -221,11 +164,7 @@ export function LoginView() {
         setLocalError('Please enter your password.');
         return;
       }
-      if (endpointUrl) {
-        await signInWithLaragon({ email: cleanEmail, password });
-      } else {
-        await signInWithFirebaseEmail({ email: cleanEmail, password });
-      }
+      await signInWithFirebaseEmail({ email: cleanEmail, password });
       return;
     }
 
@@ -248,42 +187,23 @@ export function LoginView() {
 
     const signupRole = isVendorPortal ? 'Subcontractor' : 'Site Engineer';
 
-    if (endpointUrl) {
-      await registerWithLaragon({
+    const ok = await registerWithFirebaseEmail(
+      {
         name: name.trim(),
         email: cleanEmail,
         password,
-        organisation: organisation.trim() || undefined,
-        tenantId,
+      },
+      {
         role: signupRole,
-      });
-    } else {
-      const ok = await registerWithFirebaseEmail(
-        {
-          name: name.trim(),
-          email: cleanEmail,
-          password,
-        },
-        {
-          role: signupRole,
-          tenantId,
-          organisation: organisation.trim() || undefined,
-        }
-      );
-      if (ok) {
-        setPassword('');
-        setConfirmPassword('');
-        switchMode('login');
+        tenantId,
+        organisation: organisation.trim() || undefined,
       }
+    );
+    if (ok) {
+      setPassword('');
+      setConfirmPassword('');
+      switchMode('login');
     }
-  };
-
-  const quickLaunchTrack = (trackId: DemoTrackId) => {
-    startDemoSandbox({
-      trackId,
-      sector: parsedDemo.sector || activeDemoSector || 'GOVERNMENT',
-      refSlug: parsedDemo.refSlug || demoRefSlug,
-    });
   };
 
   if (view === 'demo') {
@@ -300,7 +220,7 @@ export function LoginView() {
 
   return (
     <div className="min-h-screen bg-white grid lg:grid-cols-12 items-stretch">
-      {/* Left Architectural Brand & Instant Sandbox Column */}
+      {/* Left Architectural Brand & Timed Demo Column */}
       <aside className="hidden lg:flex lg:col-span-6 relative bg-slate-950 overflow-hidden flex-col justify-between p-10 xl:p-14">
         <SafeImage
           src="/src/assets/images/login_hero_highway_1798316704139.jpg"
@@ -351,40 +271,24 @@ export function LoginView() {
           </p>
         </div>
 
-        {/* Instant Sandbox Launch Strip */}
-        <div className="relative z-10 border-t border-white/15 pt-6 space-y-3.5">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-sm font-display font-semibold text-white">
-                Zero-login interactive sandbox
-              </h2>
-              <p className="text-xs text-slate-300 mt-0.5">
-                Jump straight into a scenario track — no account or countdown.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => switchView('demo')}
-              className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-950 bg-white hover:bg-slate-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <span>All Tracks</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+        {/* Timed Demo CTA Strip */}
+        <div className="relative z-10 border-t border-white/15 pt-6 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-sm font-display font-semibold text-white">
+              Want to evaluate the full platform?
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Start a timed Demo Administrator session with all workspace features enabled.
+            </p>
           </div>
-
-          <div className="grid grid-cols-4 gap-2">
-            {DEMO_TRACKS.map((track) => (
-              <button
-                key={track.id}
-                type="button"
-                onClick={() => quickLaunchTrack(track.id)}
-                className="group h-10 px-2.5 rounded-lg bg-white/10 hover:bg-amber-600 text-white border border-white/15 hover:border-amber-500 text-xs font-medium flex items-center justify-between gap-1.5 transition-colors cursor-pointer"
-              >
-                <span className="truncate">{TRACK_SHORT_LABELS[track.id]}</span>
-                <Play className="w-3 h-3 fill-current opacity-75 group-hover:opacity-100 shrink-0" />
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            onClick={() => switchView('demo')}
+            className="h-10 px-4 inline-flex items-center gap-2 text-xs font-semibold text-slate-950 bg-white hover:bg-slate-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Play className="w-3.5 h-3.5 fill-current text-amber-700" />
+            <span>Start Timed Demo</span>
+          </button>
         </div>
       </aside>
 
@@ -409,8 +313,8 @@ export function LoginView() {
             onClick={() => switchView('demo')}
             className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 hover:text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Play className="w-3 h-3 fill-current" />
-            <span>Try Sandbox</span>
+            <Clock className="w-3.5 h-3.5" />
+            <span>Timed Demo</span>
           </button>
         </header>
 
@@ -480,7 +384,7 @@ export function LoginView() {
               </p>
             </div>
 
-            {/* Portal Selector (Quiet Two-Option Toggle) */}
+            {/* Portal Selector */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-slate-500 font-medium mr-1">Signing in as:</span>
               <button
@@ -570,7 +474,7 @@ export function LoginView() {
             <div className="relative flex items-center gap-3">
               <div className="flex-1 border-t border-slate-200" />
               <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-                {endpointUrl ? 'or SQL API email & password' : 'or continue with email'}
+                or continue with email
               </span>
               <div className="flex-1 border-t border-slate-200" />
             </div>
@@ -639,7 +543,7 @@ export function LoginView() {
 
               {(mode === 'signup' || isVendorPortal) && (
                 <div className="grid sm:grid-cols-2 gap-3.5 pt-1">
-                  <div className={isVendorPortal ? 'sm:col-span-2' : 'sm:col-span-2'}>
+                  <div className="sm:col-span-2">
                     <label
                       htmlFor="auth-tenant"
                       className="block text-xs font-semibold text-slate-700 mb-1.5"
@@ -695,7 +599,7 @@ export function LoginView() {
                     >
                       Password
                     </label>
-                    {mode === 'login' && !endpointUrl && (
+                    {mode === 'login' && (
                       <button
                         type="button"
                         disabled={signingIn}
@@ -776,60 +680,16 @@ export function LoginView() {
               </button>
             </form>
 
-            {/* Optional External SQL API Config */}
-            {showEndpointConfig && (
-              <div className="pt-4 border-t border-slate-200 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="login-api-url"
-                    className="text-xs font-semibold text-slate-700"
-                  >
-                    Optional Node.js / Laragon SQL API URL
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowEndpointConfig(false)}
-                    aria-label="Close SQL API configuration"
-                    className="text-slate-400 hover:text-slate-700 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="login-api-url"
-                    type="url"
-                    value={draftEndpoint}
-                    onChange={(e) => setDraftEndpoint(e.target.value)}
-                    placeholder="https://your-api.example.com/api"
-                    className="flex-1 h-10 px-3 text-xs bg-slate-50/50 focus:bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 font-mono"
-                  />
-                  <button
-                    type="button"
-                    disabled={testingEndpoint}
-                    onClick={() => void handleSaveEndpoint()}
-                    className="h-10 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold bg-slate-950 hover:bg-slate-800 disabled:opacity-60 text-white rounded-lg cursor-pointer shrink-0"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    {testingEndpoint ? 'Testing...' : 'Save'}
-                  </button>
-                </div>
-                {endpointStatusMsg && (
-                  <p className="text-xs text-slate-600 leading-snug">{endpointStatusMsg}</p>
-                )}
-              </div>
-            )}
-
-            {/* Mobile Quick Sandbox Strip */}
+            {/* Mobile Timed Demo Strip */}
             <div className="lg:hidden pt-4 border-t border-slate-200 flex items-center justify-between gap-3">
               <div className="text-xs text-slate-600">
-                Just evaluating?{' '}
+                Evaluating NG3GRIDX?{' '}
                 <button
                   type="button"
                   onClick={() => switchView('demo')}
                   className="font-semibold text-amber-800 hover:underline cursor-pointer"
                 >
-                  Open the zero-login sandbox
+                  Open the timed Admin demo
                 </button>
               </div>
               <ArrowUpRight className="w-4 h-4 text-amber-700 shrink-0" />
@@ -843,25 +703,12 @@ export function LoginView() {
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
             <span>Role-based access · Automatic inactivity timeout</span>
           </div>
-
           <button
             type="button"
-            onClick={() => setShowEndpointConfig((v) => !v)}
-            className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-slate-950 cursor-pointer shrink-0"
+            onClick={() => switchView('demo')}
+            className="text-xs font-medium text-amber-800 hover:text-amber-950 hover:underline cursor-pointer whitespace-nowrap"
           >
-            {endpointUrl ? (
-              <>
-                <Database className="w-3.5 h-3.5 text-slate-500" />
-                <span className="font-mono max-w-[160px] truncate" title={endpointUrl}>
-                  {endpointUrl}
-                </span>
-              </>
-            ) : (
-              <>
-                <Settings2 className="w-3.5 h-3.5" />
-                <span>{showEndpointConfig ? 'Hide SQL API' : 'SQL API'}</span>
-              </>
-            )}
+            Request timed demo
           </button>
         </footer>
       </main>

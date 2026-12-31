@@ -48,8 +48,7 @@ import {
   SessionTimerBadge,
   SessionWarningModal,
 } from './components/AuthGuards';
-import { DemoSessionBar } from './components/DemoSessionUI';
-import { DemoWalkthrough } from './components/DemoWalkthrough';
+import { DemoExpiredModal, DemoSessionBar } from './components/DemoSessionUI';
 import { DemoSoftGateModal } from './components/DemoSoftGateModal';
 import type { PageRoute, UserRole } from './types';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -261,8 +260,12 @@ function WorkspaceShell() {
     activeDemoTrack,
     activeDemoSector,
     demoRefSlug,
-    demoCompletedSteps,
-    toggleDemoStepComplete,
+    demoRemainingSeconds,
+    demoDurationMinutes,
+    demoExpired,
+    demoVisitorName,
+    demoVisitorEmail,
+    demoVisitorOrganisation,
     softGateState,
     openSoftGate,
     closeSoftGate,
@@ -284,7 +287,6 @@ function WorkspaceShell() {
   } = useTenant();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [demoChecklistOpen, setDemoChecklistOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [readAlertIds, setReadAlertIds] = useState<string[]>([]);
 
@@ -674,9 +676,9 @@ function WorkspaceShell() {
             activeRole={activeRole}
             activeSector={activeDemoSector}
             refSlug={demoRefSlug}
+            remainingSeconds={demoRemainingSeconds}
+            visitorName={demoVisitorName}
             isAdminPreview={isAdminDemoPreview}
-            checklistOpen={demoChecklistOpen}
-            onToggleChecklist={() => setDemoChecklistOpen((v) => !v)}
             onSwitchTrack={switchDemoTrack}
             onSwitchRole={switchDemoRole}
             onSwitchSector={setDemoSector}
@@ -990,20 +992,28 @@ function WorkspaceShell() {
         onExtend={extendSession}
         onLogout={logout}
       />
-      <DemoWalkthrough
-        open={isDemoSession && demoChecklistOpen}
-        trackId={activeDemoTrack}
-        completedStepIds={demoCompletedSteps}
-        onToggleStepComplete={toggleDemoStepComplete}
-        onClose={() => setDemoChecklistOpen(false)}
-        onSwitchRole={switchDemoRole}
-        onNavigate={(nextRoute) => navigate(nextRoute)}
+      <DemoExpiredModal
+        open={isDemoSession && demoExpired && !isAdminDemoPreview}
+        visitorName={demoVisitorName}
+        visitorEmail={demoVisitorEmail}
+        visitorOrganisation={demoVisitorOrganisation}
+        durationMinutes={demoDurationMinutes}
+        onCreateAccount={exitDemoToCreateAccount}
+        onRequestExtension={(note) =>
+          submitSoftGatePilotRequest({
+            action: 'create_real_account',
+            workEmail: demoVisitorEmail || 'demo@sandbox.ng3gridx.example',
+            organisation: demoVisitorOrganisation || demoVisitorName || 'Timed Demo Visitor',
+            note,
+          })
+        }
+        onExitToLogin={() => endDemoSession({ expired: true })}
       />
       <DemoSoftGateModal
         open={softGateState.open}
         action={softGateState.action}
         contextLabel={softGateState.contextLabel}
-        defaultOrganisation={demoRefSlug || ''}
+        defaultOrganisation={demoVisitorOrganisation || demoRefSlug || ''}
         onClose={closeSoftGate}
         onCreateAccount={exitDemoToCreateAccount}
         onSubmitPilotRequest={submitSoftGatePilotRequest}

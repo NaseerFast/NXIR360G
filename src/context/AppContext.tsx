@@ -313,6 +313,9 @@ interface AppContextValue {
   activeDemoTrack: DemoTrackId;
   activeDemoSector: TenantSector;
   demoRefSlug: string | null;
+  demoVisitorName: string | null;
+  demoVisitorEmail: string | null;
+  demoVisitorOrganisation: string | null;
   demoCompletedSteps: string[];
   toggleDemoStepComplete: (stepId: string) => void;
   softGateState: { open: boolean; action: DemoSoftGateAction | null; contextLabel?: string };
@@ -440,6 +443,10 @@ interface AppContextValue {
     trackId?: DemoTrackId;
     sector?: TenantSector;
     refSlug?: string | null;
+    visitorName?: string;
+    visitorEmail?: string;
+    visitorOrganisation?: string;
+    durationMinutes?: number;
   }) => void;
   switchDemoTrack: (trackId: DemoTrackId) => void;
   setDemoSector: (sector: TenantSector) => void;
@@ -611,6 +618,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeDemoTrack, setActiveDemoTrack] = useState<DemoTrackId>('executive');
   const [activeDemoSector, setActiveDemoSector] = useState<TenantSector>('GOVERNMENT');
   const [demoRefSlug, setDemoRefSlug] = useState<string | null>(null);
+  const [demoVisitorName, setDemoVisitorName] = useState<string | null>(null);
+  const [demoVisitorEmail, setDemoVisitorEmail] = useState<string | null>(null);
+  const [demoVisitorOrganisation, setDemoVisitorOrganisation] = useState<string | null>(null);
   const [demoCompletedSteps, setDemoCompletedSteps] = useState<string[]>([]);
   const [softGateState, setSoftGateState] = useState<{
     open: boolean;
@@ -2201,14 +2211,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startDemoSandbox = useCallback(
-    (opts?: { trackId?: DemoTrackId; sector?: TenantSector; refSlug?: string | null }) => {
+    (opts?: {
+      trackId?: DemoTrackId;
+      sector?: TenantSector;
+      refSlug?: string | null;
+      visitorName?: string;
+      visitorEmail?: string;
+      visitorOrganisation?: string;
+      durationMinutes?: number;
+    }) => {
       const saved = loadDemoSandboxState();
       const parsedUrl = parseDemoUrlParams();
       const nextTrack = sanitizeDemoTrack(opts?.trackId || parsedUrl.trackId || saved?.trackId || 'executive');
       const nextSector = sanitizeDemoSector(opts?.sector || parsedUrl.sector || saved?.sector || 'GOVERNMENT');
       const nextRef = sanitizeRefSlug(opts?.refSlug ?? parsedUrl.refSlug ?? saved?.refSlug ?? null);
-      const trackCfg = getDemoTrackConfig(nextTrack);
       const targetTenantId = resolveTenantIdForSector(nextSector);
+      const demoRole: UserRole = 'Administrator';
+      const isAdminPrev = Boolean(firebaseUser && (isMasterAdmin || isPlatformUser));
+
+      const rawDuration = Number(opts?.durationMinutes ?? saved?.durationMinutes ?? DEMO_FIXED_DURATION_MINUTES);
+      const safeDuration = rawDuration === 15 || rawDuration === 30 || rawDuration === 60 ? rawDuration : DEMO_FIXED_DURATION_MINUTES;
+
+      const cleanVisitorName = opts?.visitorName?.trim().slice(0, 120) || saved?.visitorName || null;
+      const cleanVisitorEmail = opts?.visitorEmail?.trim().toLowerCase().slice(0, 160) || saved?.visitorEmail || null;
+      const cleanVisitorOrg = opts?.visitorOrganisation?.trim().slice(0, 160) || saved?.visitorOrganisation || null;
+
+      // Always issue a fresh countdown when launched explicitly via the demo form with visitor email
+      const shouldStartFreshTimer = Boolean(opts?.visitorEmail || !saved?.expiresAt || saved.expiresAt <= Date.now());
+      const nextExpiresAt = isAdminPrev
+        ? null
+        : shouldStartFreshTimer
+        ? Date.now() + safeDuration * 60 * 1000
+        : saved?.expiresAt ?? Date.now() + safeDuration * 60 * 1000;
+
+      const remainingSecs = nextExpiresAt ? Math.max(0, Math.ceil((nextExpiresAt - Date.now()) / 1000)) : 0;
+
       const sandboxState =
         saved && saved.data
           ? {
@@ -2216,16 +2253,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               trackId: nextTrack,
               sector: nextSector,
               refSlug: nextRef,
-              role: trackCfg.defaultRole,
+              role: demoRole,
+              expiresAt: nextExpiresAt,
+              durationMinutes: safeDuration,
+              visitorName: cleanVisitorName,
+              visitorEmail: cleanVisitorEmail,
+              visitorOrganisation: cleanVisitorOrg,
             }
           : createFreshDemoSandboxState({
               trackId: nextTrack,
               sector: nextSector,
               refSlug: nextRef,
+              role: demoRole,
+              expiresAt: nextExpiresAt,
+              durationMinutes: safeDuration,
+              visitorName: cleanVisitorName,
+              visitorEmail: cleanVisitorEmail,
+              visitorOrganisation: cleanVisitorOrg,
             });
       saveDemoSandboxState(sandboxState);
 
-      const isAdminPrev = Boolean(firebaseUser && (isMasterAdmin || isPlatformUser));
       setAuthError(null);
       setSessionNotice(null);
       setSessionWarningOpen(false);
@@ -2234,41 +2281,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setActiveDemoSession(null);
       setExpiredDemoSession(null);
       setDemoExpired(false);
-      setDemoExpiresAt(null);
-      setDemoRemainingSeconds(0);
-      setDemoDurationMinutes(DEMO_FIXED_DURATION_MINUTES);
+      setDemoExpiresAt(nextExpiresAt);
+      setDemoRemainingSeconds(remainingSecs);
+      setDemoDurationMinutes(safeDuration);
       setActiveDemoTrack(nextTrack);
       setActiveDemoSector(nextSector);
       setDemoRefSlug(nextRef);
+      setDemoVisitorName(cleanVisitorName);
+      setDemoVisitorEmail(cleanVisitorEmail);
+      setDemoVisitorOrganisation(cleanVisitorOrg);
       setDemoCompletedSteps(sandboxState.completedStepIds || []);
       setSoftGateState({ open: false, action: null });
 
       const demoUser = buildDemoProfile(
-        trackCfg.defaultRole,
+        demoRole,
         targetTenantId,
         isAdminPrev ? firebaseUser : null,
-        isAdminPrev ? 'ADMIN-PREVIEW' : 'LOCAL-SANDBOX'
+        isAdminPrev ? 'ADMIN-PREVIEW' : 'TIMED-DEMO'
       );
-      if (nextRef && !isAdminPrev) {
-        demoUser.organisation = `Sandbox · ${nextRef}`;
+      if (!isAdminPrev) {
+        demoUser.name = cleanVisitorName || 'Demo Administrator';
+        demoUser.email = cleanVisitorEmail || 'demo@sandbox.ng3gridx.example';
+        demoUser.organisation = cleanVisitorOrg || (nextRef ? `Demo · ${nextRef}` : 'NG3GRIDX Demo Workspace');
+        demoUser.platformRole = 'None';
       }
       setProfile(demoUser);
       setAuthProvider('demo');
-      hydrateDemoBundle(trackCfg.defaultRole, sandboxState.data, nextSector);
-      setRoute(trackCfg.defaultRoute);
+      hydrateDemoBundle(demoRole, sandboxState.data, nextSector);
+      setRoute('dashboard');
       setSelectedProjectId(null);
       setSelectedSiteId(null);
 
       demoTelemetry.start({
         trackId: nextTrack,
         sector: nextSector,
-        route: trackCfg.defaultRoute,
+        route: 'dashboard',
         refSlug: nextRef,
       });
 
+      if (opts?.visitorEmail && !isAdminPrev) {
+        void demoTelemetry.submitPilotRequest({
+          action: 'create_real_account',
+          workEmail: opts.visitorEmail.trim().toLowerCase(),
+          organisation: cleanVisitorOrg || cleanVisitorName || 'Timed Demo Visitor',
+          note: `Started ${safeDuration}-minute Demo Administrator session (${nextSector}) as ${cleanVisitorName || 'Visitor'}.`,
+        });
+      }
+
       notify(
         'info',
-        `Opened ${trackCfg.label} (${nextSector === 'PRIVATE' ? 'Private' : 'Government'} sector) — zero login required.`
+        isAdminPrev
+          ? `Entered Admin Sandbox Preview (${nextSector === 'PRIVATE' ? 'Private' : 'Government'}).`
+          : `Started ${safeDuration}-minute Demo Administrator session (${nextSector === 'PRIVATE' ? 'Private' : 'Government'}).`
       );
     },
     [firebaseUser, isMasterAdmin, isPlatformUser, hydrateDemoBundle, notify]
@@ -2363,13 +2427,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       trackId: activeDemoTrack,
       sector: activeDemoSector,
       refSlug: demoRefSlug,
+      role: 'Administrator',
+      expiresAt: demoExpiresAt,
+      durationMinutes: demoDurationMinutes,
+      visitorName: demoVisitorName,
+      visitorEmail: demoVisitorEmail,
+      visitorOrganisation: demoVisitorOrganisation,
     });
-    const cfg = getDemoTrackConfig(activeDemoTrack);
     setDemoCompletedSteps([]);
-    hydrateDemoBundle(activeRole || cfg.defaultRole, fresh.data, activeDemoSector);
+    hydrateDemoBundle(activeRole || 'Administrator', fresh.data, activeDemoSector);
     demoTelemetry.recordReset();
     notify('success', 'Sandbox reset to clean baseline fixtures.');
-  }, [activeDemoTrack, activeDemoSector, demoRefSlug, activeRole, hydrateDemoBundle, notify]);
+  }, [
+    activeDemoTrack,
+    activeDemoSector,
+    demoRefSlug,
+    demoExpiresAt,
+    demoDurationMinutes,
+    demoVisitorName,
+    demoVisitorEmail,
+    demoVisitorOrganisation,
+    activeRole,
+    hydrateDemoBundle,
+    notify,
+  ]);
 
   const openSoftGate = useCallback((action: DemoSoftGateAction, contextLabel?: string) => {
     demoTelemetry.recordSoftGate(action);
@@ -2433,6 +2514,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setActiveDemoSession(null);
       setIsAdminDemoPreview(false);
       setDemoExpired(false);
+      setDemoVisitorName(null);
+      setDemoVisitorEmail(null);
+      setDemoVisitorOrganisation(null);
       setAuthProvider(null);
       setProfile(null);
       clearWorkspaceData();
@@ -2443,7 +2527,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const url = new URL(window.location.origin + '/');
         window.history.replaceState({}, '', url.pathname);
       }
-      notify('info', 'Exited sandbox mode. Re-enter anytime with no login required.');
+      notify('info', 'Exited timed demo session.');
     },
     [clearWorkspaceData, isAdminDemoPreview, firebaseUser, notify]
   );
@@ -2520,6 +2604,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         sector: activeDemoSector,
         refSlug: demoRefSlug,
         completedStepIds: demoCompletedSteps,
+        expiresAt: demoExpiresAt,
+        durationMinutes: demoDurationMinutes,
+        visitorName: demoVisitorName,
+        visitorEmail: demoVisitorEmail,
+        visitorOrganisation: demoVisitorOrganisation,
         data: {
           tenants,
           projects,
@@ -2554,6 +2643,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     activeDemoSector,
     demoRefSlug,
     demoCompletedSteps,
+    demoExpiresAt,
+    demoDurationMinutes,
+    demoVisitorName,
+    demoVisitorEmail,
+    demoVisitorOrganisation,
     tenants,
     projects,
     sites,
@@ -2588,6 +2682,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       refSlug: demoRefSlug,
     });
   }, [authProvider, activeDemoTrack, activeDemoSector, route, demoRefSlug]);
+
+  // Enforce live countdown timer for timed demo sessions
+  useEffect(() => {
+    if (authProvider !== 'demo' || isAdminDemoPreview || !demoExpiresAt) return;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((demoExpiresAt - Date.now()) / 1000));
+      setDemoRemainingSeconds(remaining);
+      if (remaining <= 0) {
+        setDemoExpired(true);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [authProvider, isAdminDemoPreview, demoExpiresAt]);
 
   // Cleanly stop & beacon-flush telemetry on provider unmount
   useEffect(() => {
@@ -5163,6 +5272,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     activeDemoTrack,
     activeDemoSector,
     demoRefSlug,
+    demoVisitorName,
+    demoVisitorEmail,
+    demoVisitorOrganisation,
     demoCompletedSteps,
     toggleDemoStepComplete,
     softGateState,
