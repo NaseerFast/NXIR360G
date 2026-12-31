@@ -12,7 +12,6 @@ import {
   Play,
   Receipt,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import type { TenantSector } from '../types';
 import {
@@ -100,19 +99,19 @@ export function DemoLauncherView({
         {/* Intro + Sector Switch */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="space-y-2.5 max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
-                <Sparkles className="w-3.5 h-3.5" />
-                Zero-Login Local Sandbox
-              </span>
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-800 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>Zero-Login Local Sandbox</span>
               {prospectLabel && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
-                  Welcome, {prospectLabel}
-                </span>
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="text-emerald-800 normal-case tracking-normal font-semibold">
+                    Welcome, {prospectLabel}
+                  </span>
+                </>
               )}
-            </div>
+            </p>
             <h1
-              className="text-2xl sm:text-4xl font-display font-bold text-slate-900 tracking-tight leading-[1.15]"
+              className="text-2xl sm:text-4xl font-display font-bold text-slate-950 tracking-tight leading-[1.12]"
               style={{ textWrap: 'balance' }}
             >
               Pick a scenario track and start exploring immediately.
@@ -191,7 +190,7 @@ export function DemoLauncherView({
                     >
                       <Icon className="w-5 h-5" />
                     </div>
-                    <span className="text-[10px] font-mono font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
+                    <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
                       {track.defaultRole}
                     </span>
                   </div>
