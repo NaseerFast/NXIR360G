@@ -48,8 +48,9 @@ import {
   SessionTimerBadge,
   SessionWarningModal,
 } from './components/AuthGuards';
-import { DemoExpiredModal, DemoSessionBar } from './components/DemoSessionUI';
+import { DemoSessionBar } from './components/DemoSessionUI';
 import { DemoWalkthrough } from './components/DemoWalkthrough';
+import { DemoSoftGateModal } from './components/DemoSoftGateModal';
 import type { PageRoute, UserRole } from './types';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoginView } from './components/LoginView';
@@ -257,16 +258,21 @@ function WorkspaceShell() {
     refreshAllData,
     isDemoSession,
     isAdminDemoPreview,
-    activeDemoSession,
-    expiredDemoSession,
-    demoRequestsForVisitor,
-    demoRemainingSeconds,
-    demoExpired,
+    activeDemoTrack,
+    activeDemoSector,
+    demoRefSlug,
+    demoCompletedSteps,
+    toggleDemoStepComplete,
+    softGateState,
+    openSoftGate,
+    closeSoftGate,
+    submitSoftGatePilotRequest,
+    switchDemoTrack,
     switchDemoRole,
+    setDemoSector,
+    resetDemoSandbox,
+    exitDemoToCreateAccount,
     endDemoSession,
-    submitExpiredDemoRequest,
-    clearExpiredDemoForNewSignup,
-    dismissDemoExpired,
   } = useApp();
 
   const {
@@ -278,12 +284,12 @@ function WorkspaceShell() {
   } = useTenant();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [demoTourOpen, setDemoTourOpen] = useState(true);
+  const [demoChecklistOpen, setDemoChecklistOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [readAlertIds, setReadAlertIds] = useState<string[]>([]);
 
   const canSwitchTenant =
-    platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch') || isDemoSession;
+    platformRoleHasPermission(activePlatformRole, 'platform.tenants.switch') || isAdminDemoPreview;
 
   if (!authReady) {
     return (
@@ -664,14 +670,19 @@ function WorkspaceShell() {
       <div className="flex-1 min-w-0 flex flex-col">
         {isDemoSession && (
           <DemoSessionBar
-            remainingSeconds={demoRemainingSeconds}
+            activeTrack={activeDemoTrack}
             activeRole={activeRole}
-            sessionId={activeDemoSession?.sessionId}
+            activeSector={activeDemoSector}
+            refSlug={demoRefSlug}
             isAdminPreview={isAdminDemoPreview}
+            checklistOpen={demoChecklistOpen}
+            onToggleChecklist={() => setDemoChecklistOpen((v) => !v)}
+            onSwitchTrack={switchDemoTrack}
             onSwitchRole={switchDemoRole}
+            onSwitchSector={setDemoSector}
+            onResetDemo={resetDemoSandbox}
+            onCreateAccount={() => openSoftGate('create_real_account')}
             onEndDemo={() => endDemoSession()}
-            tourOpen={demoTourOpen}
-            onToggleTour={() => setDemoTourOpen((v) => !v)}
           />
         )}
         {/* Top Bar */}
@@ -980,21 +991,22 @@ function WorkspaceShell() {
         onLogout={logout}
       />
       <DemoWalkthrough
-        open={isDemoSession && demoTourOpen && !demoExpired}
-        onClose={() => setDemoTourOpen(false)}
+        open={isDemoSession && demoChecklistOpen}
+        trackId={activeDemoTrack}
+        completedStepIds={demoCompletedSteps}
+        onToggleStepComplete={toggleDemoStepComplete}
+        onClose={() => setDemoChecklistOpen(false)}
         onSwitchRole={switchDemoRole}
         onNavigate={(nextRoute) => navigate(nextRoute)}
       />
-      <DemoExpiredModal
-        open={demoExpired}
-        expiredSession={expiredDemoSession}
-        visitorRequests={demoRequestsForVisitor}
-        onSubmitRequest={submitExpiredDemoRequest}
-        onRegisterAnotherEmail={clearExpiredDemoForNewSignup}
-        onExitToLogin={() => {
-          dismissDemoExpired();
-          endDemoSession();
-        }}
+      <DemoSoftGateModal
+        open={softGateState.open}
+        action={softGateState.action}
+        contextLabel={softGateState.contextLabel}
+        defaultOrganisation={demoRefSlug || ''}
+        onClose={closeSoftGate}
+        onCreateAccount={exitDemoToCreateAccount}
+        onSubmitPilotRequest={submitSoftGatePilotRequest}
       />
 
       {/* Toast Stack */}

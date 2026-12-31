@@ -24,7 +24,6 @@ import {
   Receipt,
 } from 'lucide-react';
 import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
-import { subscribePendingDemoRequestCount } from '../services/demoAccessService';
 import { useApp } from '../context/AppContext';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import {
@@ -136,7 +135,6 @@ export function MasterAdminView() {
     ? 'billing'
     : 'demo-access';
   const [tab, setTab] = useState<'orgs' | 'staff' | 'overview' | 'billing' | 'demo-access'>(defaultTab);
-  const [pendingDemoRequests, setPendingDemoRequests] = useState(0);
   const [invoiceFilter, setInvoiceFilter] = useState<'ALL' | BillingInvoiceStatus>('ALL');
   const [manualInvoiceOpen, setManualInvoiceOpen] = useState(false);
   const [manualInvForm, setManualInvForm] = useState<{
@@ -164,13 +162,6 @@ export function MasterAdminView() {
     }
   }, [tab, canViewCrossTenant, canManageBilling, canManageDemos, defaultTab]);
 
-  useEffect(() => {
-    if (authProvider !== 'firebase') {
-      setPendingDemoRequests(0);
-      return;
-    }
-    return subscribePendingDemoRequestCount(setPendingDemoRequests);
-  }, [authProvider]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
   const [form, setForm] = useState<OrgFormState>(EMPTY_FORM);
@@ -461,12 +452,7 @@ export function MasterAdminView() {
             }`}
           >
             <Timer className="w-3.5 h-3.5" />
-            Demo Access
-            {pendingDemoRequests > 0 && (
-              <span className="font-mono text-[10px] font-bold bg-amber-600 text-white px-1.5 py-0.5 rounded">
-                {pendingDemoRequests}
-              </span>
-            )}
+            Archived Demo Logs
           </button>
         )}
       </div>

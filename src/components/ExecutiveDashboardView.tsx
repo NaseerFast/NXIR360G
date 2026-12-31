@@ -44,6 +44,8 @@ export function ExecutiveDashboardView() {
     projectMetricsMap,
     settings,
     canManageProjects,
+    isDemoSession,
+    openSoftGate,
     seedDemoPortfolio,
     navigate,
   } = useApp();
@@ -305,7 +307,13 @@ export function ExecutiveDashboardView() {
             </button>
             <button
               type="button"
-              onClick={() => setBriefOpen(true)}
+              onClick={() => {
+                if (isDemoSession) {
+                  openSoftGate('export_pdf_brief', 'A4 Portfolio Executive PDF Brief');
+                  return;
+                }
+                setBriefOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-700 text-white rounded-lg hover:bg-amber-800 cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />

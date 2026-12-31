@@ -5,7 +5,6 @@ import { useTenant } from '../context/TenantContext';
 import { DatabaseBridgeSettings } from './DatabaseBridgeSettings';
 import { PortfolioPdfBrief } from './PortfolioPdfBrief';
 import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
-import { subscribePendingDemoRequestCount } from '../services/demoAccessService';
 import { getCustomPmtilesUrl, setCustomPmtilesUrl } from '../config/mapConfig';
 import {
   ALL_ROLES,
@@ -440,7 +439,7 @@ export function VariationsView() {
 }
 
 export function ReportsView() {
-  const { projects, fieldReports, issues, risks, projectMetricsMap } = useApp();
+  const { projects, fieldReports, issues, risks, projectMetricsMap, isDemoSession, openSoftGate } = useApp();
   const { activeTenant, terms } = useTenant();
   const [briefOpen, setBriefOpen] = useState(false);
 
@@ -524,7 +523,13 @@ export function ReportsView() {
           <div className="no-print flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={() => setBriefOpen(true)}
+              onClick={() => {
+                if (isDemoSession) {
+                  openSoftGate('export_pdf_brief', 'A4 Portfolio Executive PDF Brief');
+                  return;
+                }
+                setBriefOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-amber-700 rounded-lg hover:bg-amber-800 cursor-pointer"
             >
               <FileText className="w-4 h-4" /> Export PDF Brief
@@ -632,17 +637,8 @@ export function UsersAdminView() {
   } = useApp();
   const { tenants } = useTenant();
   const [adminTab, setAdminTab] = useState<'users' | 'demo-access'>('users');
-  const [pendingDemoRequests, setPendingDemoRequests] = useState(0);
   const [assigningUid, setAssigningUid] = useState<string | null>(null);
   const [selectedProjIds, setSelectedProjIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!canAdmin || authProvider !== 'firebase') {
-      setPendingDemoRequests(0);
-      return;
-    }
-    return subscribePendingDemoRequestCount(setPendingDemoRequests);
-  }, [canAdmin, authProvider]);
 
   const rows = canAdmin && usersAdminList.length > 0 ? usersAdminList : teamDirectory.map((t) => ({ ...t, email: 'Protected' }));
   const assigningUser = rows.find((u) => u.uid === assigningUid);
@@ -696,7 +692,7 @@ export function UsersAdminView() {
         </div>
       )}
 
-      {canAdmin && (
+      {isPlatformUser && (
         <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit">
           <button
             type="button"
@@ -716,17 +712,12 @@ export function UsersAdminView() {
             }`}
           >
             <Timer className="w-3.5 h-3.5" />
-            Demo Access Management
-            {pendingDemoRequests > 0 && (
-              <span className="font-mono text-[10px] font-bold bg-amber-600 text-white px-1.5 py-0.5 rounded">
-                {pendingDemoRequests}
-              </span>
-            )}
+            Archived Demo Logs
           </button>
         </div>
       )}
 
-      {adminTab === 'demo-access' && canAdmin ? (
+      {adminTab === 'demo-access' && isPlatformUser ? (
         <DemoAccessManagementPanel />
       ) : (
         <>

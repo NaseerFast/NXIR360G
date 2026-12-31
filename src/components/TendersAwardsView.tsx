@@ -100,6 +100,8 @@ export function TendersAwardsView() {
     firebaseUser,
     authProvider,
     isOnline,
+    isDemoSession,
+    openSoftGate,
     hasPermission,
     createTender,
     updateTender,
@@ -255,14 +257,22 @@ export function TendersAwardsView() {
   const bidCountsByTender = useMemo(() => {
     const map = new Map<string, number>();
     for (const b of bids) {
+      if (isSubcontractor && b.bidderUid !== myUid) continue;
       map.set(b.tenderId, (map.get(b.tenderId) || 0) + 1);
     }
     return map;
-  }, [bids]);
+  }, [bids, isSubcontractor, myUid]);
 
   const selectedTenderBids = useMemo(() => {
     if (!selectedTender) return [];
-    const list = bids.filter((b) => b.tenderId === selectedTender.id);
+    const list = bids.filter((b) => {
+      if (b.tenderId !== selectedTender.id) return false;
+      // Strict bid privacy: vendors/subcontractors can only ever see their own bid
+      if (isSubcontractor) {
+        return Boolean(myUid && b.bidderUid === myUid);
+      }
+      return true;
+    });
     return [...list].sort((a, b) => {
       if (a.status === 'Awarded') return -1;
       if (b.status === 'Awarded') return 1;
@@ -275,7 +285,7 @@ export function TendersAwardsView() {
       if (scoreA === null && scoreB !== null) return 1;
       return a.bidAmount - b.bidAmount;
     });
-  }, [bids, selectedTender]);
+  }, [bids, selectedTender, isSubcontractor, myUid]);
 
   const myOwnBidForSelected = useMemo(() => {
     if (!selectedTender) return null;
@@ -633,6 +643,10 @@ export function TendersAwardsView() {
 
   const openAwardModal = () => {
     if (!selectedTender) return;
+    if (isDemoSession) {
+      openSoftGate('award_contract', `${selectedTender.referenceCode} — ${selectedTender.title}`);
+      return;
+    }
     const defaultBid =
       selectedTenderBids.find((b) => b.id === selectedTender.awardedBidId) ||
       selectedTenderBids.find((b) => b.id === selectedTender.recommendedBidId) ||

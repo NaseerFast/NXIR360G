@@ -18,12 +18,17 @@ import { useApp } from '../context/AppContext';
 import { laragonMysqlService } from '../services/laragonMysqlService';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import { SafeImage } from './ui/Primitives';
-import { DemoExpiredModal } from './DemoSessionUI';
 import { DemoLauncherView } from './DemoLauncherView';
+import { parseDemoUrlParams } from '../services/demoSandboxService';
 
 function readInitialAuthView(): 'login' | 'demo' {
   if (typeof window === 'undefined') return 'login';
-  return new URLSearchParams(window.location.search).get('view') === 'demo' ? 'demo' : 'login';
+  return parseDemoUrlParams().shouldOpenDemo ? 'demo' : 'login';
+}
+
+function readInitialAuthMode(): 'login' | 'signup' {
+  if (typeof window === 'undefined') return 'login';
+  return new URLSearchParams(window.location.search).get('auth') === 'signup' ? 'signup' : 'login';
 }
 
 export function LoginView() {
@@ -40,20 +45,15 @@ export function LoginView() {
     clearAuthError,
     sessionNotice,
     clearSessionNotice,
-    startDemoSession,
-    endDemoSession,
-    demoExpired,
-    demoDurationMinutes,
-    expiredDemoSession,
-    demoRequestsForVisitor,
-    submitExpiredDemoRequest,
-    clearExpiredDemoForNewSignup,
-    dismissDemoExpired,
+    startDemoSandbox,
+    activeDemoTrack,
+    activeDemoSector,
+    demoRefSlug,
   } = useApp();
 
   const [view, setView] = useState<'login' | 'demo'>(readInitialAuthView);
   const [portalType, setPortalType] = useState<'staff' | 'vendor'>('staff');
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [mode, setMode] = useState<'login' | 'signup'>(readInitialAuthMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [organisation, setOrganisation] = useState('');
@@ -208,13 +208,14 @@ export function LoginView() {
   };
 
   if (view === 'demo') {
+    const parsedDemo = parseDemoUrlParams();
     return (
       <DemoLauncherView
+        initialTrack={parsedDemo.trackId || activeDemoTrack}
+        initialSector={parsedDemo.sector || activeDemoSector}
+        refSlug={parsedDemo.refSlug || demoRefSlug}
         onBackToSignIn={() => switchView('login')}
-        onStartDemo={(mins, role) => startDemoSession(mins, role)}
-        onEndDemo={() => endDemoSession()}
-        demoExpired={demoExpired}
-        demoDurationMinutes={demoDurationMinutes}
+        onLaunchSandbox={(opts) => startDemoSandbox(opts)}
       />
     );
   }
@@ -675,20 +676,6 @@ export function LoginView() {
           </div>
         </div>
       </div>
-      <DemoExpiredModal
-        open={demoExpired}
-        expiredSession={expiredDemoSession}
-        visitorRequests={demoRequestsForVisitor}
-        onSubmitRequest={submitExpiredDemoRequest}
-        onRegisterAnotherEmail={async () => {
-          await clearExpiredDemoForNewSignup();
-          switchView('demo');
-        }}
-        onExitToLogin={() => {
-          dismissDemoExpired();
-          endDemoSession();
-        }}
-      />
     </div>
   );
 }

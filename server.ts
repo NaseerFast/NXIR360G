@@ -381,6 +381,252 @@ async function startServer() {
     next();
   });
 
+  // --- Zero-login demo sandbox telemetry (privacy-preserving, no raw IP storage) ---
+  const VALID_DEMO_TRACKS = new Set([
+    'executive',
+    'field_verification',
+    'commercial',
+    'vendor_bidding',
+  ]);
+  const VALID_DEMO_SECTORS = new Set(['GOVERNMENT', 'PRIVATE']);
+  const VALID_SOFT_GATE_ACTIONS = new Set([
+    'export_pdf_brief',
+    'award_contract',
+    'create_real_account',
+  ]);
+  const SAFE_TELEMETRY_SID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+  const SAFE_REF_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
+  const SAFE_ROUTE_RE = /^[a-z0-9-]{2,40}$/;
+
+  interface DemoTelemetryRecord {
+    demo_session_id: string;
+    ref_slug: string | null;
+    sector: 'GOVERNMENT' | 'PRIVATE';
+    tracks_visited: string[];
+    routes_visited: string[];
+    active_seconds: number;
+    reset_count: number;
+    soft_gate_triggers: string[];
+    first_seen_at: string;
+    last_seen_at: string;
+    pilot_requests: Array<{
+      action: string;
+      work_email: string;
+      organisation: string;
+      note?: string;
+      submitted_at: string;
+    }>;
+  }
+
+  const MAX_DEMO_TELEMETRY_RECORDS = 500;
+  const demoTelemetryStore = new Map<string, DemoTelemetryRecord>();
+
+  function isAllowedTelemetryOrigin(req: Request): boolean {
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (fetchSite === 'cross-site') return false;
+
+    const rawOrigin = String(req.headers.origin || '').trim();
+    const rawReferer = String(req.headers.referer || '').trim();
+    const candidate = rawOrigin || rawReferer;
+    if (!candidate) {
+      // Allow direct same-origin beacons lacking Origin only when not flagged cross-site
+      return true;
+    }
+    try {
+      const candidateHost = new URL(candidate).host.toLowerCase();
+      const allowedHosts = new Set<string>();
+      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      if (reqHost) allowedHosts.add(reqHost);
+      const envAppUrl = (process.env.APP_URL || '').trim();
+      if (envAppUrl) {
+        try {
+          allowedHosts.add(new URL(envAppUrl).host.toLowerCase());
+        } catch {
+          // ignore invalid env URL
+        }
+      }
+      return allowedHosts.size === 0 || allowedHosts.has(candidateHost);
+    } catch {
+      return false;
+    }
+  }
+
+  function storeTelemetryRecord(record: DemoTelemetryRecord): void {
+    if (!demoTelemetryStore.has(record.demo_session_id) && demoTelemetryStore.size >= MAX_DEMO_TELEMETRY_RECORDS) {
+      const oldestKey = demoTelemetryStore.keys().next().value;
+      if (oldestKey) demoTelemetryStore.delete(oldestKey);
+    }
+    demoTelemetryStore.set(record.demo_session_id, record);
+  }
+
+  app.post('/api/demo/telemetry', async (req: Request, res: Response) => {
+    if (!isAllowedTelemetryOrigin(req)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin telemetry rejected.' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : null) as Record<
+      string,
+      unknown
+    > | null;
+    if (!body) {
+      res.status(400).json({ ok: false, error: 'Invalid telemetry payload.' });
+      return;
+    }
+
+    const sessionId = sanitizeText(body.demo_session_id, 64);
+    if (!SAFE_TELEMETRY_SID_RE.test(sessionId)) {
+      res.status(400).json({ ok: false, error: 'Invalid demo session identifier.' });
+      return;
+    }
+
+    // Rate-limit per anonymous session ID and globally (never stores raw IP addresses)
+    if (
+      !checkRateLimit(`demo_tel_sid:${sessionId}`, 60, 10 * 60 * 1000) ||
+      !checkRateLimit('demo_tel_global', 600, 60 * 1000)
+    ) {
+      res.status(429).json({ ok: false, error: 'Telemetry rate limit exceeded.' });
+      return;
+    }
+
+    const eventType = sanitizeText(body.event_type, 24) || 'heartbeat';
+    const rawRef = sanitizeText(body.ref_slug, 48).toLowerCase();
+    const refSlug = rawRef && SAFE_REF_SLUG_RE.test(rawRef) ? rawRef : null;
+    const rawSector = sanitizeText(body.sector, 16).toUpperCase();
+    const sector: 'GOVERNMENT' | 'PRIVATE' = VALID_DEMO_SECTORS.has(rawSector)
+      ? (rawSector as 'GOVERNMENT' | 'PRIVATE')
+      : 'GOVERNMENT';
+
+    const tracksVisited = Array.isArray(body.tracks_visited)
+      ? Array.from(
+          new Set(
+            body.tracks_visited
+              .map((t) => sanitizeText(t, 32))
+              .filter((t) => VALID_DEMO_TRACKS.has(t))
+          )
+        ).slice(0, 8)
+      : [];
+
+    const routesVisited = Array.isArray(body.routes_visited)
+      ? Array.from(
+          new Set(
+            body.routes_visited
+              .map((r) => sanitizeText(r, 40).toLowerCase())
+              .filter((r) => SAFE_ROUTE_RE.test(r))
+          )
+        ).slice(0, 40)
+      : [];
+
+    const softGateTriggers = Array.isArray(body.soft_gate_triggers)
+      ? body.soft_gate_triggers
+          .map((a) => sanitizeText(a, 40))
+          .filter((a) => VALID_SOFT_GATE_ACTIONS.has(a))
+          .slice(0, 50)
+      : [];
+
+    const activeSeconds = Math.max(
+      0,
+      Math.min(86_400, Math.round(Number(body.active_seconds) || 0))
+    );
+    const resetCount = Math.max(0, Math.min(500, Math.round(Number(body.reset_count) || 0)));
+    const nowIso = new Date().toISOString();
+
+    const prev = demoTelemetryStore.get(sessionId);
+    const mergedTracks = Array.from(new Set([...(prev?.tracks_visited || []), ...tracksVisited])).slice(0, 8);
+    const mergedRoutes = Array.from(new Set([...(prev?.routes_visited || []), ...routesVisited])).slice(0, 40);
+    const nextRecord: DemoTelemetryRecord = {
+      demo_session_id: sessionId,
+      ref_slug: refSlug ?? prev?.ref_slug ?? null,
+      sector,
+      tracks_visited: mergedTracks,
+      routes_visited: mergedRoutes,
+      active_seconds: Math.max(prev?.active_seconds || 0, activeSeconds),
+      reset_count: Math.max(prev?.reset_count || 0, resetCount),
+      soft_gate_triggers:
+        softGateTriggers.length >= (prev?.soft_gate_triggers.length || 0)
+          ? softGateTriggers
+          : prev?.soft_gate_triggers || [],
+      first_seen_at: prev?.first_seen_at || nowIso,
+      last_seen_at: nowIso,
+      pilot_requests: prev?.pilot_requests ? [...prev.pilot_requests] : [],
+    };
+
+    if (eventType === 'pilot_request' && body.pilot_request && typeof body.pilot_request === 'object') {
+      if (!checkRateLimit(`demo_pilot_sid:${sessionId}`, 5, 15 * 60 * 1000)) {
+        res.status(429).json({ ok: false, error: 'Too many pilot requests from this session.' });
+        return;
+      }
+      const pr = body.pilot_request as Record<string, unknown>;
+      const workEmail = sanitizeText(pr.work_email, 200).toLowerCase();
+      const organisation = sanitizeText(pr.organisation, 160);
+      const note = sanitizeText(pr.note, 600);
+      const action = sanitizeText(pr.action, 40);
+      if (!EMAIL_RE.test(workEmail) || organisation.length < 2) {
+        res.status(400).json({ ok: false, error: 'Valid work email and organization name are required.' });
+        return;
+      }
+      const safeAction = VALID_SOFT_GATE_ACTIONS.has(action) ? action : 'create_real_account';
+      if (nextRecord.pilot_requests.length < 10) {
+        nextRecord.pilot_requests.push({
+          action: safeAction,
+          work_email: workEmail,
+          organisation,
+          ...(note ? { note } : {}),
+          submitted_at: nowIso,
+        });
+      }
+      // Best-effort admin email alert if Resend is configured (non-blocking)
+      if ((process.env.RESEND_API_KEY || '').trim()) {
+        const email = renderEmailShell({
+          badge: 'Sandbox Pilot Request',
+          badgeColor: '#fef3c7',
+          heading: `New Demo Pilot Request (${organisation})`,
+          intro: `${workEmail} submitted a pilot request from the zero-login sandbox via "${safeAction}".`,
+          details: [
+            { label: 'Organisation', value: organisation },
+            { label: 'Work Email', value: workEmail },
+            { label: 'Sector', value: sector },
+            { label: 'Active Time', value: `${nextRecord.active_seconds}s` },
+            { label: 'Tracks Visited', value: mergedTracks.join(', ') || 'None' },
+            ...(nextRecord.ref_slug ? [{ label: 'Prospect Ref', value: nextRecord.ref_slug }] : []),
+            ...(note ? [{ label: 'Note', value: note }] : []),
+          ],
+          ctaLabel: 'Open NG3GRIDX',
+          ctaUrl: resolveSafeAppUrl(req),
+        });
+        void sendResendEmail({
+          to: getAdminNotifyEmails(),
+          subject: `[NG3GRIDX] Demo pilot request — ${organisation}`,
+          html: email.html,
+          text: email.text,
+        }).catch(() => {});
+      }
+    }
+
+    storeTelemetryRecord(nextRecord);
+    res.status(202).json({ ok: true });
+  });
+
+  app.get('/api/demo/telemetry/summary', requireFirebaseAuth, (req: AuthedRequest, res: Response) => {
+    const user = req.firebaseUser;
+    if (!user || !isAdminToken(user)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const records = Array.from(demoTelemetryStore.values())
+      .sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at))
+      .slice(0, 100);
+    res.json({
+      totalSessions: demoTelemetryStore.size,
+      totalActiveSeconds: records.reduce((sum, r) => sum + r.active_seconds, 0),
+      totalPilotRequests: records.reduce((sum, r) => sum + r.pilot_requests.length, 0),
+      sessions: records,
+    });
+  });
+
   // Check outbound email provider readiness (admin only, never exposes secrets)
   app.get('/api/demo/notify/status', requireFirebaseAuth, (req: AuthedRequest, res: Response) => {
     const user = req.firebaseUser;
