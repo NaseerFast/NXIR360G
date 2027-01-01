@@ -8,10 +8,14 @@ import {
 export interface DemoTelemetryPayload {
   event_type: 'heartbeat' | 'pagehide' | 'pilot_request';
   demo_session_id: string;
+  visitor_kind: 'site' | 'demo';
+  visitor_name?: string;
+  visitor_email?: string;
+  visitor_organisation?: string;
   ref_slug: string | null;
   sector: TenantSector;
   tracks_visited: DemoTrackId[];
-  routes_visited: PageRoute[];
+  routes_visited: string[];
   active_seconds: number;
   reset_count: number;
   soft_gate_triggers: DemoSoftGateAction[];
@@ -58,10 +62,14 @@ function getOrCreateSessionId(): string {
 class DemoTelemetryTracker {
   private running = false;
   private sessionId = '';
+  private visitorKind: 'site' | 'demo' = 'demo';
+  private visitorName = '';
+  private visitorEmail = '';
+  private visitorOrganisation = '';
   private refSlug: string | null = null;
   private sector: TenantSector = 'GOVERNMENT';
   private tracksVisited = new Set<DemoTrackId>();
-  private routesVisited = new Set<PageRoute>();
+  private routesVisited = new Set<string>();
   private softGateTriggers: DemoSoftGateAction[] = [];
   private resetCount = 0;
   private activeSeconds = 0;
@@ -82,8 +90,12 @@ class DemoTelemetryTracker {
   public start(opts: {
     trackId: DemoTrackId;
     sector: TenantSector;
-    route: PageRoute;
+    route: PageRoute | string;
     refSlug?: string | null;
+    visitorKind?: 'site' | 'demo';
+    visitorName?: string;
+    visitorEmail?: string;
+    visitorOrganisation?: string;
   }): void {
     if (typeof window === 'undefined') return;
     if (this.running) {
@@ -93,9 +105,13 @@ class DemoTelemetryTracker {
 
     this.running = true;
     this.sessionId = getOrCreateSessionId();
+    this.visitorKind = opts.visitorKind || 'demo';
+    this.visitorName = (opts.visitorName || '').trim().slice(0, 120);
+    this.visitorEmail = (opts.visitorEmail || '').trim().toLowerCase().slice(0, 200);
+    this.visitorOrganisation = (opts.visitorOrganisation || '').trim().slice(0, 160);
     this.refSlug = sanitizeRefSlug(opts.refSlug);
     this.sector = opts.sector;
-    this.tracksVisited = new Set([opts.trackId]);
+    this.tracksVisited = new Set(this.visitorKind === 'demo' ? [opts.trackId] : []);
     this.routesVisited = new Set([opts.route]);
     this.softGateTriggers = [];
     this.resetCount = 0;
@@ -129,11 +145,19 @@ class DemoTelemetryTracker {
   public updateContext(opts: {
     trackId?: DemoTrackId;
     sector?: TenantSector;
-    route?: PageRoute;
+    route?: PageRoute | string;
     refSlug?: string | null;
+    visitorKind?: 'site' | 'demo';
+    visitorName?: string;
+    visitorEmail?: string;
+    visitorOrganisation?: string;
   }): void {
     if (!this.running) return;
-    if (opts.trackId) this.tracksVisited.add(opts.trackId);
+    if (opts.visitorKind === 'demo') this.visitorKind = 'demo';
+    if (opts.visitorName) this.visitorName = opts.visitorName.trim().slice(0, 120);
+    if (opts.visitorEmail) this.visitorEmail = opts.visitorEmail.trim().toLowerCase().slice(0, 200);
+    if (opts.visitorOrganisation) this.visitorOrganisation = opts.visitorOrganisation.trim().slice(0, 160);
+    if (opts.trackId && this.visitorKind === 'demo') this.tracksVisited.add(opts.trackId);
     if (opts.route) this.routesVisited.add(opts.route);
     if (opts.sector) this.sector = opts.sector;
     if (opts.refSlug !== undefined) {
@@ -210,6 +234,12 @@ class DemoTelemetryTracker {
     }
   }
 
+  public stopIfSiteOnly(): void {
+    if (this.running && this.visitorKind === 'site') {
+      this.stop();
+    }
+  }
+
   public getSessionId(): string {
     return this.sessionId || getOrCreateSessionId();
   }
@@ -218,6 +248,10 @@ class DemoTelemetryTracker {
     return {
       event_type: eventType,
       demo_session_id: this.sessionId || getOrCreateSessionId(),
+      visitor_kind: this.visitorKind,
+      ...(this.visitorName ? { visitor_name: this.visitorName } : {}),
+      ...(this.visitorEmail ? { visitor_email: this.visitorEmail } : {}),
+      ...(this.visitorOrganisation ? { visitor_organisation: this.visitorOrganisation } : {}),
       ref_slug: this.refSlug,
       sector: this.sector,
       tracks_visited: Array.from(this.tracksVisited).slice(0, 8),

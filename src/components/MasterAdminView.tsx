@@ -22,8 +22,10 @@ import {
   CreditCard,
   Clock3,
   Receipt,
+  Activity,
 } from 'lucide-react';
 import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
+import { VisitorAnalyticsPanel } from './VisitorAnalyticsPanel';
 import { useApp } from '../context/AppContext';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import {
@@ -129,12 +131,15 @@ export function MasterAdminView() {
   const canManageStaff = platformRoleHasPermission(activePlatformRole, 'platform.staff.manage');
   const canSwitch = canViewCrossTenant;
 
-  const defaultTab: 'orgs' | 'staff' | 'overview' | 'billing' | 'demo-access' = canViewCrossTenant
-    ? 'orgs'
-    : canManageBilling
-    ? 'billing'
-    : 'demo-access';
-  const [tab, setTab] = useState<'orgs' | 'staff' | 'overview' | 'billing' | 'demo-access'>(defaultTab);
+  const defaultTab: 'orgs' | 'staff' | 'overview' | 'billing' | 'visitor-analytics' | 'demo-access' =
+    canViewCrossTenant
+      ? 'orgs'
+      : canManageBilling
+      ? 'billing'
+      : 'visitor-analytics';
+  const [tab, setTab] = useState<
+    'orgs' | 'staff' | 'overview' | 'billing' | 'visitor-analytics' | 'demo-access'
+  >(defaultTab);
   const [invoiceFilter, setInvoiceFilter] = useState<'ALL' | BillingInvoiceStatus>('ALL');
   const [manualInvoiceOpen, setManualInvoiceOpen] = useState(false);
   const [manualInvForm, setManualInvForm] = useState<{
@@ -156,6 +161,7 @@ export function MasterAdminView() {
       (tab === 'staff' && canViewCrossTenant) ||
       (tab === 'overview' && canViewCrossTenant) ||
       (tab === 'billing' && canManageBilling) ||
+      (tab === 'visitor-analytics' && canManageDemos) ||
       (tab === 'demo-access' && canManageDemos);
     if (!allowed) {
       setTab(defaultTab);
@@ -444,16 +450,32 @@ export function MasterAdminView() {
           </button>
         )}
         {canManageDemos && (
-          <button
-            type="button"
-            onClick={() => setTab('demo-access')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-              tab === 'demo-access' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Timer className="w-3.5 h-3.5" />
-            Archived Demo Logs
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setTab('visitor-analytics')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                tab === 'visitor-analytics'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              Visitor Analytics
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('demo-access')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                tab === 'demo-access'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Timer className="w-3.5 h-3.5" />
+              Archived Demo Logs
+            </button>
+          </>
         )}
       </div>
 
@@ -999,7 +1021,10 @@ export function MasterAdminView() {
         </div>
       )}
 
-      {/* Tab 5: 60-Minute Demo Access Management */}
+      {/* Tab 5: Live Visitor & Demo Analytics Report */}
+      {tab === 'visitor-analytics' && canManageDemos && <VisitorAnalyticsPanel />}
+
+      {/* Tab 6: 60-Minute Demo Access Management */}
       {tab === 'demo-access' && canManageDemos && <DemoAccessManagementPanel />}
 
       {/* Create / Edit Organization Modal */}

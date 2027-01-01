@@ -424,7 +424,7 @@ async function startServer() {
     next();
   });
 
-  // --- Zero-login demo sandbox telemetry (privacy-preserving, no raw IP storage) ---
+  // --- Visitor & demo sandbox telemetry (privacy-preserving, persisted to disk, no raw IP storage) ---
   const VALID_DEMO_TRACKS = new Set([
     'executive',
     'field_verification',
@@ -443,6 +443,10 @@ async function startServer() {
 
   interface DemoTelemetryRecord {
     demo_session_id: string;
+    visitor_kind: 'site' | 'demo';
+    visitor_name?: string;
+    visitor_email?: string;
+    visitor_organisation?: string;
     ref_slug: string | null;
     sector: 'GOVERNMENT' | 'PRIVATE';
     tracks_visited: string[];
@@ -461,8 +465,77 @@ async function startServer() {
     }>;
   }
 
-  const MAX_DEMO_TELEMETRY_RECORDS = 500;
+  const MAX_DEMO_TELEMETRY_RECORDS = 1000;
+  const TELEMETRY_DATA_DIR = path.resolve(__dirname, '.data');
+  const TELEMETRY_FILE_PATH = path.resolve(TELEMETRY_DATA_DIR, 'demo-telemetry.json');
   const demoTelemetryStore = new Map<string, DemoTelemetryRecord>();
+  let telemetryFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function loadTelemetryFromDisk(): void {
+    try {
+      if (!fs.existsSync(TELEMETRY_FILE_PATH)) return;
+      const raw = JSON.parse(fs.readFileSync(TELEMETRY_FILE_PATH, 'utf8'));
+      if (!Array.isArray(raw)) return;
+      for (const item of raw.slice(-MAX_DEMO_TELEMETRY_RECORDS)) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Partial<DemoTelemetryRecord>;
+        if (!rec.demo_session_id || !SAFE_TELEMETRY_SID_RE.test(rec.demo_session_id)) continue;
+        demoTelemetryStore.set(rec.demo_session_id, {
+          demo_session_id: rec.demo_session_id,
+          visitor_kind: rec.visitor_kind === 'site' ? 'site' : 'demo',
+          ...(rec.visitor_name ? { visitor_name: sanitizeText(rec.visitor_name, 120) } : {}),
+          ...(rec.visitor_email ? { visitor_email: sanitizeText(rec.visitor_email, 200) } : {}),
+          ...(rec.visitor_organisation
+            ? { visitor_organisation: sanitizeText(rec.visitor_organisation, 160) }
+            : {}),
+          ref_slug: rec.ref_slug ? sanitizeText(rec.ref_slug, 48).toLowerCase() : null,
+          sector: rec.sector === 'PRIVATE' ? 'PRIVATE' : 'GOVERNMENT',
+          tracks_visited: Array.isArray(rec.tracks_visited) ? rec.tracks_visited.slice(0, 8) : [],
+          routes_visited: Array.isArray(rec.routes_visited) ? rec.routes_visited.slice(0, 40) : [],
+          active_seconds: Math.max(0, Math.min(86_400, Number(rec.active_seconds) || 0)),
+          reset_count: Math.max(0, Math.min(500, Number(rec.reset_count) || 0)),
+          soft_gate_triggers: Array.isArray(rec.soft_gate_triggers)
+            ? rec.soft_gate_triggers.slice(0, 50)
+            : [],
+          first_seen_at: typeof rec.first_seen_at === 'string' ? rec.first_seen_at : new Date().toISOString(),
+          last_seen_at: typeof rec.last_seen_at === 'string' ? rec.last_seen_at : new Date().toISOString(),
+          pilot_requests: Array.isArray(rec.pilot_requests) ? rec.pilot_requests.slice(0, 10) : [],
+        });
+      }
+    } catch (err) {
+      console.warn('Could not load persisted telemetry store:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  function flushTelemetryToDisk(): void {
+    try {
+      fs.mkdirSync(TELEMETRY_DATA_DIR, { recursive: true });
+      const payload = JSON.stringify(Array.from(demoTelemetryStore.values()).slice(-MAX_DEMO_TELEMETRY_RECORDS));
+      const tmpPath = `${TELEMETRY_FILE_PATH}.tmp`;
+      fs.writeFileSync(tmpPath, payload, 'utf8');
+      fs.renameSync(tmpPath, TELEMETRY_FILE_PATH);
+    } catch (err) {
+      console.warn('Could not persist telemetry store:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  function scheduleTelemetryPersist(immediate = false): void {
+    if (immediate) {
+      if (telemetryFlushTimer) {
+        clearTimeout(telemetryFlushTimer);
+        telemetryFlushTimer = null;
+      }
+      flushTelemetryToDisk();
+      return;
+    }
+    if (telemetryFlushTimer) return;
+    telemetryFlushTimer = setTimeout(() => {
+      telemetryFlushTimer = null;
+      flushTelemetryToDisk();
+    }, 3000);
+  }
+
+  loadTelemetryFromDisk();
 
   function isAllowedTelemetryOrigin(req: Request): boolean {
     const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
@@ -578,10 +651,22 @@ async function startServer() {
     const nowIso = new Date().toISOString();
 
     const prev = demoTelemetryStore.get(sessionId);
+    const incomingKind = sanitizeText(body.visitor_kind, 16).toLowerCase() === 'site' ? 'site' : 'demo';
+    const visitorKind: 'site' | 'demo' =
+      prev?.visitor_kind === 'demo' || incomingKind === 'demo' ? 'demo' : 'site';
+    const visitorName = sanitizeText(body.visitor_name, 120) || prev?.visitor_name;
+    const rawVisitorEmail = sanitizeText(body.visitor_email, 200).toLowerCase();
+    const visitorEmail = (EMAIL_RE.test(rawVisitorEmail) ? rawVisitorEmail : undefined) || prev?.visitor_email;
+    const visitorOrganisation = sanitizeText(body.visitor_organisation, 160) || prev?.visitor_organisation;
+
     const mergedTracks = Array.from(new Set([...(prev?.tracks_visited || []), ...tracksVisited])).slice(0, 8);
     const mergedRoutes = Array.from(new Set([...(prev?.routes_visited || []), ...routesVisited])).slice(0, 40);
     const nextRecord: DemoTelemetryRecord = {
       demo_session_id: sessionId,
+      visitor_kind: visitorKind,
+      ...(visitorName ? { visitor_name: visitorName } : {}),
+      ...(visitorEmail ? { visitor_email: visitorEmail } : {}),
+      ...(visitorOrganisation ? { visitor_organisation: visitorOrganisation } : {}),
       ref_slug: refSlug ?? prev?.ref_slug ?? null,
       sector,
       tracks_visited: mergedTracks,
@@ -650,6 +735,7 @@ async function startServer() {
     }
 
     storeTelemetryRecord(nextRecord);
+    scheduleTelemetryPersist(eventType === 'pilot_request' || eventType === 'pagehide');
     res.status(202).json({ ok: true });
   });
 
@@ -659,13 +745,20 @@ async function startServer() {
       res.status(403).json({ error: 'Administrator access required.' });
       return;
     }
-    const records = Array.from(demoTelemetryStore.values())
-      .sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at))
-      .slice(0, 100);
+    const allRecords = Array.from(demoTelemetryStore.values()).sort((a, b) =>
+      b.last_seen_at.localeCompare(a.last_seen_at)
+    );
+    const records = allRecords.slice(0, 250);
+    const totalActiveSeconds = allRecords.reduce((sum, r) => sum + r.active_seconds, 0);
+    const demoSessions = allRecords.filter((r) => r.visitor_kind !== 'site').length;
+    const siteVisits = allRecords.filter((r) => r.visitor_kind === 'site').length;
     res.json({
-      totalSessions: demoTelemetryStore.size,
-      totalActiveSeconds: records.reduce((sum, r) => sum + r.active_seconds, 0),
-      totalPilotRequests: records.reduce((sum, r) => sum + r.pilot_requests.length, 0),
+      totalSessions: allRecords.length,
+      demoSessions,
+      siteVisits,
+      totalActiveSeconds,
+      avgActiveSeconds: allRecords.length > 0 ? Math.round(totalActiveSeconds / allRecords.length) : 0,
+      totalPilotRequests: allRecords.reduce((sum, r) => sum + r.pilot_requests.length, 0),
       sessions: records,
     });
   });

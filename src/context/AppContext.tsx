@@ -2313,6 +2313,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setSelectedSiteId(null);
 
       demoTelemetry.start({
+        visitorKind: 'demo',
+        visitorName: cleanVisitorName || undefined,
+        visitorEmail: opts?.visitorEmail?.trim().toLowerCase() || undefined,
+        visitorOrganisation: cleanVisitorOrg || undefined,
         trackId: nextTrack,
         sector: nextSector,
         route: 'dashboard',
@@ -2698,7 +2702,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(id);
   }, [authProvider, isAdminDemoPreview, demoExpiresAt]);
 
-  // Cleanly stop & beacon-flush telemetry on provider unmount
+  // Cleanly stop & beacon-flush telemetry on provider unmount or real account sign-in
+  useEffect(() => {
+    if (authProvider === 'firebase') {
+      demoTelemetry.stopIfSiteOnly();
+    }
+  }, [authProvider]);
+
   useEffect(() => {
     return () => {
       demoTelemetry.stop();

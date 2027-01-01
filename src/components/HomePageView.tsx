@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { SafeImage } from './ui/Primitives';
+import { demoTelemetry } from '../services/demoTelemetry';
+import { parseDemoUrlParams } from '../services/demoSandboxService';
 
 interface HomePageViewProps {
   prospectLabel?: string | null;
@@ -184,6 +186,18 @@ export function HomePageView({ prospectLabel, onStartDemo, onSignIn }: HomePageV
     }, 6000);
     return () => window.clearInterval(id);
   }, [reelPlaying]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const parsed = parseDemoUrlParams();
+    demoTelemetry.start({
+      visitorKind: 'site',
+      trackId: parsed.trackId || 'executive',
+      sector: parsed.sector || 'GOVERNMENT',
+      route: 'home',
+      refSlug: parsed.refSlug,
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') {
