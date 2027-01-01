@@ -622,6 +622,8 @@ export type PageRoute =
   | 'map'
   | 'payments'
   | 'variations'
+  | 'boq'
+  | 'quality-logs'
   | 'tenders'
   | 'gmail'
   | 'drive'

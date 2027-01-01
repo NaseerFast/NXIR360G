@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   Building2,
@@ -15,14 +16,18 @@ import { useApp } from '../context/AppContext';
 import { GOV_TENANT_ID, useTenant } from '../context/TenantContext';
 import { SafeImage } from './ui/Primitives';
 import { DemoLauncherView } from './DemoLauncherView';
+import { HomePageView } from './HomePageView';
 import {
   formatProspectLabel,
   parseDemoUrlParams,
 } from '../services/demoSandboxService';
 
-function readInitialAuthView(): 'login' | 'demo' {
-  if (typeof window === 'undefined') return 'login';
-  return parseDemoUrlParams().shouldOpenDemo ? 'demo' : 'login';
+function readInitialAuthView(): 'home' | 'login' | 'demo' {
+  if (typeof window === 'undefined') return 'home';
+  if (parseDemoUrlParams().shouldOpenDemo) return 'demo';
+  const authParam = new URLSearchParams(window.location.search).get('auth');
+  if (authParam === 'login' || authParam === 'signup') return 'login';
+  return 'home';
 }
 
 function readInitialAuthMode(): 'login' | 'signup' {
@@ -69,7 +74,7 @@ export function LoginView() {
     demoRefSlug,
   } = useApp();
 
-  const [view, setView] = useState<'login' | 'demo'>(readInitialAuthView);
+  const [view, setView] = useState<'home' | 'login' | 'demo'>(readInitialAuthView);
   const [portalType, setPortalType] = useState<'staff' | 'vendor'>('staff');
   const [mode, setMode] = useState<'login' | 'signup'>(readInitialAuthMode);
   const [name, setName] = useState('');
@@ -98,14 +103,22 @@ export function LoginView() {
     };
   }, []);
 
-  const switchView = (next: 'login' | 'demo') => {
+  const switchView = (next: 'home' | 'login' | 'demo', authMode?: 'login' | 'signup') => {
     setView(next);
+    if (authMode) {
+      setMode(authMode);
+    }
     if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
     if (next === 'demo') {
       url.searchParams.set('view', 'demo');
+      url.searchParams.delete('auth');
+    } else if (next === 'login') {
+      url.searchParams.delete('view');
+      url.searchParams.set('auth', authMode || mode);
     } else {
       url.searchParams.delete('view');
+      url.searchParams.delete('auth');
     }
     window.history.pushState({}, '', url.toString());
   };
@@ -206,13 +219,28 @@ export function LoginView() {
     }
   };
 
+  if (view === 'home') {
+    return (
+      <HomePageView
+        prospectLabel={prospectLabel}
+        onStartDemo={() => switchView('demo')}
+        onSignIn={(opts) => {
+          setLocalError(null);
+          clearAuthError();
+          if (opts?.portal) setPortalType(opts.portal);
+          switchView('login', opts?.mode || 'login');
+        }}
+      />
+    );
+  }
+
   if (view === 'demo') {
     return (
       <DemoLauncherView
         initialTrack={parsedDemo.trackId || activeDemoTrack}
         initialSector={parsedDemo.sector || activeDemoSector}
         refSlug={parsedDemo.refSlug || demoRefSlug}
-        onBackToSignIn={() => switchView('login')}
+        onBackToSignIn={() => switchView('login', 'login')}
         onLaunchSandbox={(opts) => startDemoSandbox(opts)}
       />
     );
@@ -296,16 +324,19 @@ export function LoginView() {
       <main className="lg:col-span-6 flex flex-col min-h-screen bg-white">
         {/* Top Utility Header */}
         <header className="h-16 px-6 sm:px-10 flex items-center justify-between gap-4 border-b border-slate-100">
-          <div className="flex items-center gap-2.5 lg:hidden">
-            <div className="w-8 h-8 rounded-lg bg-amber-600 text-white font-display font-bold text-xs flex items-center justify-center shrink-0">
-              NG
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => switchView('home')}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Home</span>
+            </button>
+            <span aria-hidden="true" className="text-slate-300 hidden lg:inline">·</span>
+            <div className="hidden lg:block text-xs text-slate-500 truncate">
+              {isVendorPortal ? 'External Vendor & Contractor Portal' : 'Organization Member Access'}
             </div>
-            <span className="text-base font-display font-bold text-slate-950 tracking-tight">
-              NG3GRIDX
-            </span>
-          </div>
-          <div className="hidden lg:block text-xs text-slate-500">
-            {isVendorPortal ? 'External Vendor & Contractor Portal' : 'Organization Member Access'}
           </div>
 
           <button

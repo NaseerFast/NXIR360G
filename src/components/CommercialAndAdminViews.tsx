@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Download, Printer, Save, Search, MapPin, ShieldCheck, Check, Minus, FileText, Timer, Users } from 'lucide-react';
+import { Plus, Download, Printer, Save, Search, MapPin, ShieldCheck, Check, Minus, FileText, Timer, Users, QrCode } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTenant } from '../context/TenantContext';
 import { DatabaseBridgeSettings } from './DatabaseBridgeSettings';
 import { PortfolioPdfBrief } from './PortfolioPdfBrief';
 import { DemoAccessManagementPanel } from './DemoAccessManagementPanel';
+import { QrCertificateModal, type QrCertificatePayload } from './QrCertificateModal';
 import { getCustomPmtilesUrl, setCustomPmtilesUrl } from '../config/mapConfig';
 import {
   ALL_ROLES,
@@ -25,8 +26,9 @@ import { KpiCard, Modal, PageHeader, StatusTag } from './ui/Primitives';
 
 export function PaymentCertificatesView() {
   const { projects, payments, canManageFinance, createPayment, updatePayment } = useApp();
-  const { terms } = useTenant();
+  const { terms, activeTenant } = useTenant();
   const [showNew, setShowNew] = useState(false);
+  const [certPayload, setCertPayload] = useState<QrCertificatePayload | null>(null);
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
   const [approvalFilter, setApprovalFilter] = useState('');
@@ -153,7 +155,8 @@ export function PaymentCertificatesView() {
               <th className="py-3 px-3 text-right">Amount</th>
               <th className="py-3 px-3">Submitted</th>
               <th className="py-3 px-3">Approval Status</th>
-              <th className="py-3 px-4">Payment Status</th>
+              <th className="py-3 px-3">Payment Status</th>
+              <th className="py-3 px-4 text-right">Certificate</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
@@ -181,7 +184,7 @@ export function PaymentCertificatesView() {
                       <StatusTag label={pc.approvalStatus} />
                     )}
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-3">
                     {canManageFinance ? (
                       <select
                         value={pc.paymentStatus}
@@ -194,12 +197,29 @@ export function PaymentCertificatesView() {
                       <StatusTag label={pc.paymentStatus} />
                     )}
                   </td>
+                  <td className="py-3 px-4 text-right">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCertPayload({
+                          kind: 'ipc',
+                          certificate: pc,
+                          project: proj,
+                          orgName: activeTenant?.name || 'NG3GRIDX',
+                        })
+                      }
+                      className="inline-flex items-center gap-1 h-8 px-2.5 text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      QR PDF
+                    </button>
+                  </td>
                 </tr>
               );
             })}
             {filteredPayments.length === 0 && (
               <tr>
-                <td colSpan={6} className="py-10 text-center text-xs text-slate-500">
+                <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
                   No payment certificates match the current filters.
                 </td>
               </tr>
@@ -242,6 +262,11 @@ export function PaymentCertificatesView() {
           </div>
         </form>
       </Modal>
+      <QrCertificateModal
+        open={Boolean(certPayload)}
+        payload={certPayload}
+        onClose={() => setCertPayload(null)}
+      />
     </div>
   );
 }

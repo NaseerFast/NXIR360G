@@ -48,9 +48,10 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          // MapLibre GL + Recharts bundles exceed Workbox's default 2 MiB limit
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          // MapLibre GL + Recharts unminified bundles exceed 6 MiB in preview builds
+          maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mjs}'],
+          globIgnores: ['**/assets/aistudio/**'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /api\.php/],
           runtimeCaching: [

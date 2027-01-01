@@ -36,6 +36,9 @@ import {
   Bell,
   CheckCheck,
   CreditCard,
+  Calculator,
+  ClipboardList,
+  MessageCircle,
 } from 'lucide-react';
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AppProvider, useApp } from './context/AppContext';
@@ -81,6 +84,9 @@ import { ProjectRiskForecastView } from './components/ProjectRiskForecastView';
 import { DEMO_BANNER_TEXT } from './data/demoSeedData';
 import { MasterAdminView } from './components/MasterAdminView';
 import { BillingView } from './components/BillingView';
+import { BoqLedgerView } from './components/BoqLedgerView';
+import { QualityAndDrawingsView } from './components/QualityAndDrawingsView';
+import { AlertsCenterModal } from './components/AlertsCenterModal';
 import { getDefaultRouteForRole, platformRoleHasPermission } from './config/permissions';
 
 const NAV_GROUPS: {
@@ -118,6 +124,7 @@ const NAV_GROUPS: {
       { route: 'risks-issues', label: 'Risks & Issues', icon: AlertTriangle },
       { route: 'risk-forecast', label: 'Schedule & Risk Forecast', icon: TrendingUp },
       { route: 'inspections', label: 'Inspections', icon: ClipboardCheck },
+      { route: 'quality-logs', label: 'RFIs, Snags & Plans', icon: ClipboardList },
       { route: 'instructions', label: 'Consultant Instructions', icon: FileWarning },
       { route: 'visitors', label: 'Site Visitors & Incidents', icon: UserCheck },
     ],
@@ -126,6 +133,7 @@ const NAV_GROUPS: {
     title: 'Commercial & Admin',
     items: [
       { route: 'tenders', label: 'Tenders & Awards', icon: Gavel },
+      { route: 'boq', label: 'Line-Item BOQ', icon: Calculator },
       { route: 'claims', label: 'Milestone Claims', icon: FileSpreadsheet },
       { route: 'compliance', label: 'Compliance Vault', icon: FileCheck },
       { route: 'gmail', label: 'Gmail Communications', icon: Mail },
@@ -288,6 +296,7 @@ function WorkspaceShell() {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [alertsCenterOpen, setAlertsCenterOpen] = useState(false);
   const [readAlertIds, setReadAlertIds] = useState<string[]>([]);
 
   const canSwitchTenant =
@@ -477,6 +486,10 @@ function WorkspaceShell() {
         return <GisMapView />;
       case 'payments':
         return <PaymentCertificatesView />;
+      case 'boq':
+        return <BoqLedgerView />;
+      case 'quality-logs':
+        return <QualityAndDrawingsView />;
       case 'variations':
         return <VariationsView />;
       case 'tenders':
@@ -840,6 +853,19 @@ function WorkspaceShell() {
                         })
                       )}
                     </div>
+                    <div className="px-3 py-2.5 border-t border-slate-200 bg-slate-50">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          setAlertsCenterOpen(true);
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Open Alerts Center (WhatsApp &amp; Email)
+                      </button>
+                    </div>
                   </div>
                 </>
               )}
@@ -1017,6 +1043,10 @@ function WorkspaceShell() {
         onClose={closeSoftGate}
         onCreateAccount={exitDemoToCreateAccount}
         onSubmitPilotRequest={submitSoftGatePilotRequest}
+      />
+      <AlertsCenterModal
+        open={alertsCenterOpen}
+        onClose={() => setAlertsCenterOpen(false)}
       />
 
       {/* Toast Stack */}

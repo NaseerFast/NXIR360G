@@ -4,18 +4,57 @@
   --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Swap --color-brand-accent here (and in :root below) to re-theme the entire app */
+  --color-brand-accent: var(--brand-accent);
+  --color-brand-accent-hover: var(--brand-accent-hover);
+  --color-brand-accent-soft: var(--brand-accent-soft);
+  --color-surface-page: var(--surface-page);
+  --color-surface-alt: var(--surface-alt);
+  --color-surface-dark: var(--surface-dark);
+  --color-border-subtle: var(--border-subtle);
+  --color-ink-primary: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+
+  --radius-control: var(--r-control);
+  --radius-card: var(--r-card);
+  --radius-frame: var(--r-frame);
 }
 
 :root {
-  --canvas: #f5f7fa;
-  --surface: #ffffff;
-  --surface-subtle: #f1f5f9;
-  --border-hairline: #e2e8f0;
+  /* Primary brand accent (change ONLY these three tokens to swap brand color) */
+  --brand-accent: #b45309;
+  --brand-accent-hover: #92400e;
+  --brand-accent-soft: #fef3c7;
+
+  /* Alternating light surfaces & dark anchor band */
+  --surface-page: #ffffff;
+  --surface-alt: #f4f5f7;
+  --surface-dark: #0f172a;
+  --border-subtle: #e2e8f0;
+
+  /* Text hierarchy */
   --ink-primary: #0f172a;
   --ink-secondary: #475569;
   --ink-muted: #64748b;
-  --brand-slate: #0f172a;
-  --brand-amber: #b45309;
+
+  /* Crisp geometric radii (2px-6px) */
+  --r-control: 4px;
+  --r-card: 4px;
+  --r-frame: 6px;
+
+  /* Section spacing rhythm */
+  --space-section-y: 5rem;
+  --space-container-max: 75rem;
+
+  /* Legacy app aliases mapped to unified tokens */
+  --canvas: #f5f7fa;
+  --surface: var(--surface-page);
+  --surface-subtle: var(--surface-alt);
+  --border-hairline: var(--border-subtle);
+  --brand-slate: var(--surface-dark);
+  --brand-amber: var(--brand-accent);
   --brand-emerald: #0f766e;
 }
 
@@ -26,6 +65,136 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+@keyframes ng-ken-burns {
+  0% {
+    transform: scale(1.0) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-1.5%, -1%, 0);
+  }
+  100% {
+    transform: scale(1.0) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ng-ken-burns-alt {
+  0% {
+    transform: scale(1.02) translate3d(-1%, 0.5%, 0);
+  }
+  50% {
+    transform: scale(1.09) translate3d(1.2%, -1.2%, 0);
+  }
+  100% {
+    transform: scale(1.02) translate3d(-1%, 0.5%, 0);
+  }
+}
+
+@keyframes ng-scan-sweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(420px);
+    opacity: 0;
+  }
+}
+
+@keyframes ng-reel-progress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes ng-pin-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.ng-live-pan {
+  animation: ng-ken-burns 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ng-live-pan-alt {
+  animation: ng-ken-burns-alt 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ng-live-paused {
+  animation-play-state: paused !important;
+}
+
+.ng-scan-line {
+  animation: ng-scan-sweep 5.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.ng-reel-bar {
+  transform-origin: left center;
+  animation: ng-reel-progress 6s linear forwards;
+  will-change: transform;
+}
+
+.ng-pin-ring {
+  animation: ng-pin-ripple 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.ng-hover-frame img {
+  transition: transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.ng-hover-frame:hover img {
+  transform: scale(1.06);
+}
+
+.ng-reveal {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  transition: opacity 550ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 550ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ng-reveal.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ng-live-pan,
+  .ng-live-pan-alt,
+  .ng-scan-line,
+  .ng-reel-bar,
+  .ng-pin-ring {
+    animation: none !important;
+  }
+  .ng-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .ng-hover-frame img {
+    transition: none !important;
+  }
 }
 
 h1,

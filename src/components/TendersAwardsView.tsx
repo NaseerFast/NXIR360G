@@ -13,6 +13,7 @@ import {
   Gavel,
   Lock,
   Plus,
+  QrCode,
   Search,
   Send,
   ShieldCheck,
@@ -25,6 +26,7 @@ import { useTenant } from '../context/TenantContext';
 import type { BidStatus, ComplianceDocument, Tender, TenderBid, TenderStatus, TenderVisibility } from '../types';
 import { exportToCsv, formatNaira } from '../utils/calculations';
 import { ConfirmDialog, EmptyState, KpiCard, Modal, PageHeader } from './ui/Primitives';
+import { QrCertificateModal } from './QrCertificateModal';
 
 const ALL_TENDER_STATUSES: TenderStatus[] = [
   'Draft',
@@ -128,6 +130,7 @@ export function TendersAwardsView() {
 
   // Modals
   const [newTenderOpen, setNewTenderOpen] = useState(false);
+  const [awardCertTender, setAwardCertTender] = useState<Tender | null>(null);
   const [bidModalState, setBidModalState] = useState<{
     open: boolean;
     mode: 'self' | 'internal' | 'edit';
@@ -1121,6 +1124,14 @@ export function TendersAwardsView() {
                           Create Linked Project
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setAwardCertTender(selectedTender)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-white border border-emerald-300 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        Award Certificate (QR)
+                      </button>
                     </div>
                   </div>
                 )}
@@ -2234,6 +2245,19 @@ export function TendersAwardsView() {
           setCancelConfirmOpen(false);
           void handleLifecycleChange('Cancelled');
         }}
+      />
+      <QrCertificateModal
+        open={Boolean(awardCertTender)}
+        payload={
+          awardCertTender
+            ? {
+                kind: 'award',
+                tender: awardCertTender,
+                orgName: activeTenant?.name || 'NG3GRIDX',
+              }
+            : null
+        }
+        onClose={() => setAwardCertTender(null)}
       />
     </div>
   );

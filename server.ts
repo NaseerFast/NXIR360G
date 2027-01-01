@@ -304,6 +304,50 @@ function renderEmailShell(params: {
   return { html, text };
 }
 
+const DEFAULT_RESEND_FROM = 'NG3GRIDX Demo <onboarding@resend.dev>';
+const SIMPLE_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const NAMED_EMAIL_RE = /^([^<>]+?)\s*<([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)>$/;
+
+function normalizeResendFrom(raw: string | undefined): string {
+  let candidate = (raw || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .trim();
+
+  // Strip accidental surrounding quotes from .env / secret UI copy-paste
+  if (
+    candidate.length >= 2 &&
+    ((candidate.startsWith('"') && candidate.endsWith('"')) ||
+      (candidate.startsWith("'") && candidate.endsWith("'")))
+  ) {
+    candidate = candidate.slice(1, -1).trim();
+  }
+
+  if (!candidate) return DEFAULT_RESEND_FROM;
+  if (SIMPLE_EMAIL_RE.test(candidate)) return candidate;
+
+  const namedMatch = candidate.match(NAMED_EMAIL_RE);
+  if (namedMatch) {
+    const displayName = namedMatch[1].replace(/^["']+|["']+$/g, '').trim();
+    const addr = namedMatch[2].trim();
+    return displayName ? `${displayName} <${addr}>` : addr;
+  }
+
+  // If someone supplied a plain display name without an email, pair it with the default sandbox sender
+  if (!candidate.includes('@') && /^[a-zA-Z0-9][a-zA-Z0-9 ._'-]{1,60}$/.test(candidate)) {
+    console.warn(
+      'DEMO_EMAIL_FROM is missing an email address; pairing display name with onboarding@resend.dev.'
+    );
+    return `${candidate} <onboarding@resend.dev>`;
+  }
+
+  console.warn(
+    'DEMO_EMAIL_FROM is not in valid "Name <email@example.com>" format; falling back to default sender.'
+  );
+  return DEFAULT_RESEND_FROM;
+}
+
 async function sendResendEmail(params: {
   to: string[];
   subject: string;
@@ -314,8 +358,7 @@ async function sendResendEmail(params: {
   if (!apiKey) {
     return { delivered: false, reason: 'not_configured' };
   }
-  const from =
-    (process.env.DEMO_EMAIL_FROM || '').trim() || 'NG3GRIDX Demo <onboarding@resend.dev>';
+  const from = normalizeResendFrom(process.env.DEMO_EMAIL_FROM);
 
   const resp = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -818,6 +861,75 @@ async function startServer() {
       const msg = err instanceof Error ? err.message : 'Notification dispatch failed';
       console.error('Demo notification error:', msg);
       res.status(500).json({ error: 'Could not dispatch email notification.' });
+    }
+  });
+
+  // Dispatch automated operational alerts digest via Resend (authenticated + rate-limited)
+  app.post('/api/alerts/send-email', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = req.firebaseUser;
+    if (!caller) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+    if (!checkRateLimit(`alerts_email:${caller.uid}`, 10, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many alert emails sent. Please wait a few minutes.' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const toEmail = sanitizeText(body.toEmail, 200).toLowerCase();
+    if (!EMAIL_RE.test(toEmail)) {
+      res.status(400).json({ error: 'Valid recipient email address is required.' });
+      return;
+    }
+
+    const organisation = sanitizeText(body.organisation, 140) || 'NG3GRIDX Workspace';
+    const rawAlerts = Array.isArray(body.alerts) ? body.alerts.slice(0, 20) : [];
+    const safeAlerts = rawAlerts
+      .map((item) => {
+        const rec = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+        const rawSev = sanitizeText(rec.severity, 16).toLowerCase();
+        const severity = rawSev === 'critical' ? 'CRITICAL' : rawSev === 'warning' ? 'WARNING' : 'INFO';
+        const title = sanitizeText(rec.title, 180);
+        const detail = sanitizeText(rec.detail, 260);
+        const dueLabel = sanitizeText(rec.dueLabel, 60);
+        if (!title) return null;
+        return { severity, title, detail, dueLabel };
+      })
+      .filter((x): x is { severity: string; title: string; detail: string; dueLabel: string } => Boolean(x));
+
+    if (safeAlerts.length === 0) {
+      res.status(400).json({ error: 'No alerts provided to dispatch.' });
+      return;
+    }
+
+    const criticalCount = safeAlerts.filter((a) => a.severity === 'CRITICAL').length;
+    const email = renderEmailShell({
+      badge: criticalCount > 0 ? `${criticalCount} Critical` : 'Alert Digest',
+      badgeColor: criticalCount > 0 ? '#fee2e2' : '#fef3c7',
+      heading: `Operational Alerts Digest — ${organisation}`,
+      intro: `${caller.name || caller.email} dispatched ${safeAlerts.length} automated alert(s) covering compliance, reviews, inspections, RFIs, snags, and tender deadlines.`,
+      details: safeAlerts.map((a) => ({
+        label: `[${a.severity}]${a.dueLabel ? ` ${a.dueLabel}` : ''}`,
+        value: a.detail ? `${a.title} — ${a.detail}` : a.title,
+      })),
+      ctaLabel: 'Open NG3GRIDX Workspace',
+      ctaUrl: resolveSafeAppUrl(req),
+      footerNote: 'Sent from the NG3GRIDX Automated Alerts Center.',
+    });
+
+    try {
+      const result = await sendResendEmail({
+        to: [toEmail],
+        subject: `[NG3GRIDX Alerts] ${organisation} — ${safeAlerts.length} active item(s)`,
+        html: email.html,
+        text: email.text,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Alert email dispatch failed';
+      console.error('Alerts email error:', msg);
+      res.status(500).json({ error: 'Could not dispatch alert email.' });
     }
   });
 
